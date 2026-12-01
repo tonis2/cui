@@ -4,7 +4,7 @@
  `@node((TextField) { .placeholder = "file name", .on_submit = &chosen });`
 
  The first widget in cui to read `Input.text`, which the platform layer has been
- filling all along — c3w's `get_text` on every backend. That is the field's whole
+ filling all along — c3w's `text` on every backend. That is the field's whole
  character source: key codes say *which key*, and only the platform can say what
  a key means under the user's layout, their dead keys and their input method.
 

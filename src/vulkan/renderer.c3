@@ -261,7 +261,7 @@ fn Renderer? new(
 		$case WIN32:
 			extensions.push_all({ "VK_KHR_win32_surface" });
 		$case LINUX:
-			switch (window.getBackend())
+			switch (window.backend())
 			{
 				case WAYLAND: extensions.push("VK_KHR_wayland_surface");
 				case X11: extensions.push("VK_KHR_xcb_surface");
@@ -403,7 +403,7 @@ fn Renderer? new(
 	// uniform, root constraints and mouse coordinates are untouched — the
 	// drawings simply rasterize at the higher density, which is what makes SDF
 	// text pixel-sharp instead of compositor-upscaled.
-	float scale = window.get_scale();
+	float scale = window.scale();
 	renderer.extent = { .width = (uint)(window_size.x * scale), .height = (uint)(window_size.y * scale) };
 	renderer.pixel_ratio = scale;
 
@@ -640,7 +640,7 @@ fn void Renderer.free(&self)
 
 
 <*
- Whether a c3w event key is really a mouse button. The EventMap of c3w mixes
+ Whether a c3w event key is really a mouse button. The KeyState of c3w mixes
  keyboard keys and mouse buttons; buttons feed `InputFrame.buttons`, everything
  else becomes a `cui::Key`.
 
@@ -714,12 +714,12 @@ fn bool? Renderer.frame(&self, Ui* ui)
 
 	// Sleep decision, made at the top of the frame so it sees everything since
 	// the last frame began — input handlers, update() hooks, AND app code run
-	// between frame() calls. ON_DEMAND with nothing scheduled → getEvent parks
+	// between frame() calls. ON_DEMAND with nothing scheduled → poll parks
 	// the thread at 0% CPU until an event arrives. Ui.build/mount set
 	// frame_requested, so the first frame always renders.
 	bool wait_for_events = self.loop_mode == LoopMode.ON_DEMAND && !ui.frame_requested;
 
-	c3w::EventMap event_map = self.window.getEvent(wait_for_events);
+	c3w::KeyState event_map = self.window.poll(wait_for_events);
 	if ((self.quit_on_escape && event_map.is_pressed(ESCAPE)) || self.window.should_close()) return false;
 
 	// Anything from here on that schedules work (input handlers, update hooks,
@@ -751,13 +751,13 @@ fn bool? Renderer.frame(&self, Ui* ui)
 
 	// c3w reports the pointer in Cocoa window coordinates (bottom-left
 	// origin, points); cui works top-left.
-	Vec2 raw_mouse = self.window.getMousePos();
+	Vec2 raw_mouse = self.window.mouse_pos();
 	Vec2 mouse     = { raw_mouse.x, self.window_size.y - raw_mouse.y };
 
 	self.key_scratch.clear();
-	event_map.@each(; c3w::EventKey key, bool held)
+	event_map.@each(; c3w::EventKey key)
 	{
-		if (held && !is_mouse_key(key)) self.key_scratch.push((cui::Key)key.code);
+		if (!is_mouse_key(key)) self.key_scratch.push((cui::Key)key.code);
 	};
 
 	// Feed the frame's input; the Ui updates ui.input, dispatches the
@@ -770,10 +770,10 @@ fn bool? Renderer.frame(&self, Ui* ui)
 				event_map.is_pressed(RIGHT_MOUSE),
 				event_map.is_pressed(MIDDLE_MOUSE),
 			},
-			.scroll = self.window.get_scroll(),
-			.scroll_x = self.window.get_scroll_x(),
-			.scroll_precise = self.window.get_scroll_precise(),
-			.text = self.window.get_text(),
+			.scroll = self.window.scroll(),
+			.scroll_x = self.window.scroll_x(),
+			.scroll_precise = self.window.scroll_precise(),
+			.text = self.window.text(),
 			.keys_down = self.key_scratch.array_view(),
 		},
 		dt

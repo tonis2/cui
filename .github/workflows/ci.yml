@@ -91,7 +91,7 @@ jobs:
           case "${{ runner.os }}" in
             Linux)   curl -fsSL "https://github.com/c3lang/c3c/releases/download/${C3C_VERSION}/c3-linux.tar.gz" -o c3.tgz && tar xzf c3.tgz ;;
             macOS)   curl -fsSL "https://github.com/c3lang/c3c/releases/download/${C3C_VERSION}/c3-macos.zip"    -o c3.zip && unzip -q c3.zip ;;
-            Windows) curl -fsSL "https://github.com/c3lang/c3c/releases/download/${C3C_VERSION}/c3-windows.zip"  -o c3.zip && unzip -q c3.zip ;;
+            Windows) curl -fsSL "https://github.com/c3lang/c3c/releases/download/${C3C_VERSION}/c3-windows.zip"  -o c3.zip && pwsh -NoProfile -Command "Expand-Archive -LiteralPath c3.zip -DestinationPath . -Force" ;;
           esac
           chmod +x c3/c3c || true
           echo "$PWD/c3" >> "$GITHUB_PATH"

@@ -11,7 +11,7 @@ on:
         required: true
 
 env:
-  C3C_VERSION: v0.8.3
+  C3C_VERSION: v0.8.6
   # The four libraries a consumer installs next to cui.c3l -- cui names them in
   # manifest.json "dependencies" and vendors none of them.
   #
@@ -173,7 +173,7 @@ jobs:
           	void* renderer_entry = (void*)&cui::vulkan::new;
           	Constraints c = { .min = { 0, 0 }, .max = { 320, 240 } };
           	Rectangle r = { .size = { 10, 10 } };
-          	return renderer_entry == null ? 1 : (int)cui::clamp_size(r.size, c).x;
+          	return renderer_entry == null ? 1 : (int)c.constrain(r.size).x;
           }
           EOF
 
@@ -198,7 +198,7 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     permissions:
-      contents: write # create the release, and push the regenerated docs
+      contents: write # create the release
 
     steps:
       - name: Resolve tag
@@ -210,50 +210,10 @@ jobs:
             echo "name=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          # Build the docs from the tagged commit. c3w, image and font are
-          # committed as zips in lib/*.c3l and docgen compiles them; vk is not
-          # in lib/ and is downloaded in the next step. Full history so the
-          # docs commit can land on main.
-          ref: ${{ steps.tag.outputs.name }}
-          fetch-depth: 0
-
       - name: Fetch cui.c3l
         uses: actions/download-artifact@v4
         with:
           name: cui.c3l
-
-      - name: Install C3
-        run: |
-          curl -fsSL "https://github.com/c3lang/c3c/releases/download/${C3C_VERSION}/c3-linux.tar.gz" -o c3.tar.gz
-          tar xzf c3.tar.gz
-          echo "$PWD/c3" >> "$GITHUB_PATH"
-
-      - name: Fetch vulkan.c3l
-        # vk is not a submodule (see the packaging job), but docgen still has to
-        # compile src/vulkan/*.c3, so install it the same way a consumer does.
-        # c3c reads a .c3l as a zip, so the downloaded file needs no unpacking.
-        run: curl -fsSL "$VULKAN_C3L_URL" -o lib/vulkan.c3l
-
-      - name: Publish docs to main
-        # The tag checkout is a detached HEAD, so the docs commit is made on main
-        # explicitly. GitHub Pages serves main's /docs folder.
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch origin main
-          git checkout -B main origin/main
-          mkdir -p docs
-          cp "$RUNNER_TEMP/index.html" docs/index.html
-          if [ -n "$(git status --porcelain docs)" ]; then
-            git add docs
-            git commit -m "docs: API reference for ${{ steps.tag.outputs.name }} [skip ci]"
-            git push origin main
-          else
-            echo "docs unchanged"
-          fi
 
       - name: Create Release
         uses: softprops/action-gh-release@v2

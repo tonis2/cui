@@ -2,6 +2,7 @@
 module cui_tests::icons;
 import cui;
 import cui::widgets;
+import cui_tests;
 import std::core::test;
 import std::math;
 
@@ -91,4 +92,208 @@ fn void overlapping_fills_leave_no_seam() @test
 	String svg = `<svg viewBox="0 0 12 12"><rect x="1" y="1" width="6" height="10"/><rect x="5" y="1" width="6" height="10"/></svg>`;
 	// x = 6 is the first rect's right edge, hidden inside the second.
 	test::@check(sample(svg, { 6, 6 }) > 0.6f, "the hidden edge is still inside");
+}
+
+// ---------------------------------------------------------------------------
+// IconButton
+
+const String TEST_ICON @local = `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/></svg>`;
+
+int icon_btn_clicks @local;
+Element* icon_btn_pressed @local;
+
+fn void on_icon_click(Ui* ui) @local => icon_btn_clicks++;
+fn void on_icon_press(Element* elem) @local => icon_btn_pressed = elem;
+
+fn void reset_icon_btn() @local
+{
+	icon_btn_clicks = 0;
+	icon_btn_pressed = null;
+}
+
+fn Drawing? find_drawing(Element* elem, DrawingKind kind) @local
+{
+	foreach (d : elem.local_drawings.array_view())
+	{
+		if (d.kind == kind) return d;
+	}
+	return NOT_FOUND~;
+}
+
+fn void icon_button_sizes_and_clamps() @test
+{
+	Ui* ui = cui::new_ui(cui_tests::WINDOW);
+	defer ui.free();
+
+	IconButtonStyle s = widgets::DEFAULT_ICON_BUTTON_STYLE;
+	Element* def_btn  = ui.@node((IconButton) { .svg = TEST_ICON });
+	Element* one_axis = ui.@node((IconButton) { .svg = TEST_ICON, .size = { 40, 0 } });
+	Element* clamped  = ui.@node((IconButton) { .svg = TEST_ICON, .size = { 500, 200 } });
+	ui.build(ui.@node((Stack) { }, def_btn, one_axis, clamped));
+	ui.flush();
+
+	cui_tests::eq_vec2(def_btn.size, s.size);
+	cui_tests::eq_vec2(one_axis.size, { 40, s.size.y });
+	cui_tests::eq_vec2(clamped.size, cui_tests::WINDOW);
+}
+
+fn void icon_buttons_in_card_column_hug_rail() @test
+{
+	Ui* ui = cui::new_ui({ 400, 200 });
+	defer ui.free();
+
+	IconButtonStyle s = widgets::DEFAULT_ICON_BUTTON_STYLE;
+	Element* col = ui.@node(
+		(Column) { .gap = 4 },
+		ui.@node((IconButton) { .svg = TEST_ICON }),
+		ui.@node((IconButton) { .svg = TEST_ICON }),
+		ui.@node((IconButton) { .svg = TEST_ICON })
+	);
+	Element* rail = ui.@node((Card) { .insets = widgets::insets_all(6) }, col);
+	ui.build(ui.@node((Stack) { }, rail));
+	ui.flush();
+
+	cui_tests::eq_vec2(col.size, { s.size.x, s.size.y * 3.0f + 8.0f });
+	cui_tests::eq_vec2(rail.size, { s.size.x + 12.0f, s.size.y * 3.0f + 20.0f });
+}
+
+fn void icon_button_click_drag_cancel_and_right_click() @test
+{
+	Ui* ui = cui::new_ui(cui_tests::WINDOW);
+	defer ui.free();
+	reset_icon_btn();
+
+	Element* btn = ui.@node((IconButton) { .svg = TEST_ICON, .on_click = &on_icon_click, .on_press = &on_icon_press });
+	ui.build(ui.@node((Stack) { }, btn));
+	ui.flush();
+
+	// Right click is ignored.
+	cui_tests::frame(ui, { 10, 10 }, right: true);
+	cui_tests::frame(ui, { 10, 10 });
+	test::eq(icon_btn_clicks, 0);
+	test::@check(icon_btn_pressed == null);
+
+	// Left press + release inside fires both callbacks.
+	cui_tests::frame(ui, { 10, 10 }, left: true);
+	cui_tests::frame(ui, { 10, 10 });
+	test::eq(icon_btn_clicks, 1);
+	test::@check(icon_btn_pressed == btn);
+
+	// Drag out before release cancels click and clears held state.
+	cui_tests::frame(ui, { 10, 10 }, left: true);
+	cui_tests::frame(ui, { 300, 80 }, left: true);
+	cui_tests::frame(ui, { 300, 80 });
+	test::eq(icon_btn_clicks, 1);
+	test::@check(!btn.widget_as(IconButton).held);
+}
+
+fn void icon_button_hover_press_colors_and_cursor() @test
+{
+	Ui* ui = cui::new_ui(cui_tests::WINDOW);
+	defer ui.free();
+
+	IconButtonStyle s = widgets::DEFAULT_ICON_BUTTON_STYLE;
+	Element* btn = ui.@node((IconButton) { .svg = TEST_ICON });
+	ui.build(ui.@node((Stack) { }, btn));
+	ui.flush();
+
+	// Resting fill is transparent, so only the glyph drawing is emitted.
+	test::eq(btn.local_drawings.len(), 1);
+	test::@check(btn.local_drawings[0].kind == DrawingKind.GLYPH);
+	test::@check(btn.local_drawings[0].color == (Vec4)s.ink);
+
+	// Hover emits hover rect, hover ink and pointing hand cursor.
+	cui_tests::frame(ui, { 10, 10 });
+	ui.flush();
+	test::eq(ui.cursor, Cursor.POINTING_HAND);
+	test::@check(find_drawing(btn, DrawingKind.RECT)!!.color == (Vec4)s.hover);
+	test::@check(find_drawing(btn, DrawingKind.GLYPH)!!.color == (Vec4)s.hover_ink);
+
+	// Hold emits press rect.
+	cui_tests::frame(ui, { 10, 10 }, left: true);
+	ui.flush();
+	test::@check(find_drawing(btn, DrawingKind.RECT)!!.color == (Vec4)s.press);
+
+	// Leaving clears hover background and cursor.
+	cui_tests::frame(ui, { 300, 80 });
+	ui.flush();
+	test::eq(ui.cursor, Cursor.ARROW);
+	test::eq(btn.local_drawings.len(), 1);
+}
+
+fn void icon_button_states_active_danger_dimmed_disabled() @test
+{
+	Ui* ui = cui::new_ui(cui_tests::WINDOW);
+	defer ui.free();
+	reset_icon_btn();
+
+	IconButtonStyle s = widgets::DEFAULT_ICON_BUTTON_STYLE;
+	Element* active_btn   = ui.@node((IconButton) { .svg = TEST_ICON, .active = true });
+	Element* danger_btn   = ui.@node((IconButton) { .svg = TEST_ICON, .danger = true });
+	Element* dimmed_btn   = ui.@node((IconButton) { .svg = TEST_ICON, .dimmed = true, .on_click = &on_icon_click });
+	Element* disabled_btn = ui.@node((IconButton) { .svg = TEST_ICON, .disabled = true, .on_click = &on_icon_click, .on_press = &on_icon_press });
+	Element* row = ui.@node((Row) { .gap = 4 }, active_btn, danger_btn, dimmed_btn, disabled_btn);
+	ui.build(ui.@node((Stack) { }, row));
+	ui.flush();
+
+	// Active rest + held colors.
+	test::@check(find_drawing(active_btn, DrawingKind.RECT)!!.color == (Vec4)s.active);
+	test::@check(find_drawing(active_btn, DrawingKind.GLYPH)!!.color == (Vec4)s.active_ink);
+	cui_tests::frame(ui, active_btn.absolute + (Vec2) { 10, 10 }, left: true);
+	ui.flush();
+	test::@check(find_drawing(active_btn, DrawingKind.RECT)!!.color == (Vec4)s.active.dim(0.85f));
+	cui_tests::frame(ui, active_btn.absolute + (Vec2) { 10, 10 });
+
+	// Danger rest, hover and press colors.
+	test::@check(find_drawing(danger_btn, DrawingKind.GLYPH)!!.color == (Vec4)s.danger_ink);
+	cui_tests::frame(ui, danger_btn.absolute + (Vec2) { 10, 10 });
+	ui.flush();
+	test::@check(find_drawing(danger_btn, DrawingKind.RECT)!!.color == (Vec4)s.danger_hover);
+	cui_tests::frame(ui, danger_btn.absolute + (Vec2) { 10, 10 }, left: true);
+	ui.flush();
+	test::@check(find_drawing(danger_btn, DrawingKind.RECT)!!.color == (Vec4)s.danger_press);
+	cui_tests::frame(ui, danger_btn.absolute + (Vec2) { 10, 10 });
+
+	// Dimmed uses dim_ink but remains clickable.
+	test::@check(find_drawing(dimmed_btn, DrawingKind.GLYPH)!!.color == (Vec4)s.dim_ink);
+	cui_tests::frame(ui, dimmed_btn.absolute + (Vec2) { 10, 10 }, left: true);
+	cui_tests::frame(ui, dimmed_btn.absolute + (Vec2) { 10, 10 });
+	test::eq(icon_btn_clicks, 1);
+
+	// Disabled uses dim_ink, no hover fill, ARROW cursor, and ignores click callbacks.
+	cui_tests::frame(ui, disabled_btn.absolute + (Vec2) { 10, 10 });
+	ui.flush();
+	test::eq(ui.cursor, Cursor.ARROW);
+	test::eq(disabled_btn.local_drawings.len(), 1);
+	test::@check(disabled_btn.local_drawings[0].color == (Vec4)s.dim_ink);
+	cui_tests::frame(ui, disabled_btn.absolute + (Vec2) { 10, 10 }, left: true);
+	cui_tests::frame(ui, disabled_btn.absolute + (Vec2) { 10, 10 });
+	test::eq(icon_btn_clicks, 1);
+	test::@check(icon_btn_pressed == null);
+}
+
+fn void icon_button_describe_reports_state() @test
+{
+	Ui* ui = cui::new_ui(cui_tests::WINDOW);
+	defer ui.free();
+
+	Element* plain    = ui.@node((IconButton) { .svg = TEST_ICON });
+	Element* active   = ui.@node((IconButton) { .svg = TEST_ICON, .active = true });
+	Element* dimmed   = ui.@node((IconButton) { .svg = TEST_ICON, .dimmed = true });
+	Element* disabled = ui.@node((IconButton) { .svg = TEST_ICON, .disabled = true });
+	ui.build(ui.@node((Stack) { }, plain, active, dimmed, disabled));
+
+	Description d_plain;
+	Description d_active;
+	Description d_dimmed;
+	Description d_disabled;
+	plain.widget.describe(plain, &d_plain);
+	active.widget.describe(active, &d_active);
+	dimmed.widget.describe(dimmed, &d_dimmed);
+	disabled.widget.describe(disabled, &d_disabled);
+
+	test::eq(d_plain.value, "");
+	test::eq(d_active.value, "on");
+	test::eq(d_dimmed.value, "dimmed");
+	test::eq(d_disabled.value, "disabled");
 }

@@ -27,6 +27,22 @@ fn void ToggleButton.describe(&self, Element* elem, Description* out) @dynamic
 	out.value = on_off(self.on);
 }
 
+fn void IconButton.describe(&self, Element* elem, Description* out) @dynamic
+{
+	if (self.disabled)
+	{
+		out.value = "disabled";
+	}
+	else if (self.active)
+	{
+		out.value = "on";
+	}
+	else if (self.dimmed)
+	{
+		out.value = "dimmed";
+	}
+}
+
 fn void Disclosure.describe(&self, Element* elem, Description* out) @dynamic
 {
 	out.text = self.label;

@@ -221,7 +221,8 @@ fn Color Color.dim(self, float amount)
  A widget with a `Vec2 size` field and no `layout` is sized by the field: per
  axis, pixels, or 0 to fill what the parent offers (see Rectangle). Only the node
  macros see the field, so a widget given to `Ui.mount` needs a `layout`. With
- neither, a widget fills whatever it is offered.
+ none of `layout`, a `Vec2 size` field, or `build`, a widget takes its single
+ child's size when it has one, and fills whatever it is offered otherwise.
 
  The built-in widgets are in `cui::widgets`.
 *>
@@ -2014,19 +2015,21 @@ fn Vec2 Ui.layout_element(&self, Element* element, Constraints constraints)
 		size = constraints.fill(element.auto_size(((any)element.widget).ptr));
 		element.layout_children(loose(size));
 	}
-	else if (&element.widget.build)
+	else if (&element.widget.build || element.children.len() == 1)
 	{
-		// Composite default: single-child passthrough — the built subtree
-		// decides the size. Implement layout to override.
+		// Single-child passthrough: a composite (`build()`) or a bare
+		// single-child wrapper (such as a tag/context widget with no `layout`
+		// or `size` field) takes its child's size instead of expanding to
+		// `constraints.max` and squashing siblings in a Row/Column.
+		// Implement `layout` or add a `Vec2 size` field to override.
 		size = element.layout_child(0, constraints);
 		element.place_child(0, { 0, 0 });
 	}
 	else
 	{
-		// A widget that says nothing about size fills what it is offered —
-		// children get loose constraints and keep their offsets. One rule for
-		// leaves and containers alike, and the same answer a zero size field
-		// gives, so "no sizing code" always means "inherit from the parent".
+		// A leaf (0 children) or multi-child container that says nothing about
+		// size fills what it is offered; children get loose constraints and
+		// keep their offsets.
 		size = constraints.max;
 		element.layout_children(loose(size));
 	}

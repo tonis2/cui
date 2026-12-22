@@ -339,6 +339,100 @@ fn Vec2 Stack.layout(&self, Element* elem, Constraints constraints) @dynamic
 // ---------------------------------------------------------------------------
 
 <*
+ Default drop shadow colour used when `Card.shadow_color` has zero alpha.
+*>
+const Color CARD_SHADOW_COLOR = { 0.0, 0.0, 0.0, 0.45 };
+
+<*
+ Content-wrapping surface with optional fill, border, corner radii, insets and
+ drop shadow. Unlike `Stack`, zero axes hug the largest child plus insets
+ instead of expanding to `constraints.max`; unlike `PopupPanel`, it respects the
+ incoming constraints.
+
+ Consumes presses and releases on its chrome so clicks on a floating card do not
+ leak to a viewport or outside-click catcher behind it.
+*>
+struct Card (Widget)
+{
+	Vec2 size; // per axis: 0 = wrap content
+	RectStyle style;
+	Insets insets;
+	float shadow; // drop shadow blur in px; 0 = no shadow
+	Color shadow_color; // zero alpha = CARD_SHADOW_COLOR (when shadow > 0)
+}
+
+<*
+ Lays children out loosely inside the insets (capped by any fixed `size` axis)
+ and sizes to the largest child plus insets unless `size` fixes an axis.
+
+ @param elem : `The element this widget is attached to.`
+ @param constraints : `The size range offered by the parent.`
+ @return `The size taken: content + insets per wrapping axis, clamped.`
+*>
+fn Vec2 Card.layout(&self, Element* elem, Constraints constraints) @dynamic
+{
+	Vec2 pad = {
+		self.insets.left + self.insets.right,
+		self.insets.top + self.insets.bottom,
+	};
+	Vec2 avail = {
+		self.size.x > 0 ? math::min(self.size.x, constraints.max.x) : constraints.max.x,
+		self.size.y > 0 ? math::min(self.size.y, constraints.max.y) : constraints.max.y,
+	};
+	Constraints inner = cui::loose({
+		math::max(avail.x - pad.x, 0.0f),
+		math::max(avail.y - pad.y, 0.0f),
+	});
+
+	Vec2 content = { 0, 0 };
+	for (sz i = 0; i < elem.children.len(); i++)
+	{
+		Vec2 child = elem.layout_child(i, inner);
+		elem.place_child(i, { self.insets.left, self.insets.top });
+		content.x = math::max(content.x, child.x);
+		content.y = math::max(content.y, child.y);
+	}
+
+	return constraints.constrain(
+		{
+			self.size.x > 0 ? self.size.x : content.x + pad.x,
+			self.size.y > 0 ? self.size.y : content.y + pad.y,
+		}
+	);
+}
+
+<*
+ Draws the optional drop shadow, then the card rect filling the element.
+
+ @param elem : `The element this widget is attached to.`
+ @param painter : `The painter to draw into, in element-local coordinates.`
+*>
+fn void Card.paint(&self, Element* elem, Painter* painter) @dynamic
+{
+	if (self.shadow > 0)
+	{
+		Color sc = ((Vec4)self.shadow_color).w > 0 ? self.shadow_color : CARD_SHADOW_COLOR;
+		painter.rect_shadow({ 0, 0 }, elem.size, self.shadow, sc, self.style.border_radius);
+	}
+	painter.rect({ 0, 0 }, elem.size, self.style);
+}
+
+<*
+ Consumes presses and releases so clicks on card padding or chrome do not fall
+ through to whatever sits underneath; scrolls still bubble.
+
+ @param elem : `The element this widget is attached to.`
+ @param event : `The mouse event.`
+ @return `True for press and release events.`
+*>
+fn bool Card.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
+{
+	return event.kind == MouseEventKind.PRESS || event.kind == MouseEventKind.RELEASE;
+}
+
+// ---------------------------------------------------------------------------
+
+<*
  Clips the subtree of its single child — including anything that subtree
  overflows — to its own bounds, optionally rounded. Sizes itself to the child.
 

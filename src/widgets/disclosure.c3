@@ -69,6 +69,7 @@ fn Vec2 Disclosure.layout(&self, Element* elem, Constraints constraints) @dynami
 
 	if (elem.children.len() > 0)
 	{
+		elem.children[0].set_hidden(!self.expanded);
 		if (self.expanded)
 		{
 			Vec2 child = elem.layout_child(0, cui::loose({ inner_width, cui::UNBOUNDED }));

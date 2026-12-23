@@ -769,6 +769,7 @@ struct Button (Widget)
 *>
 fn void Button.paint(&self, Element* elem, Painter* painter) @dynamic
 {
+	if (elem.size.x <= 0.0f || elem.size.y <= 0.0f) return;
 	RectStyle style = self.style;
 	if (self.held && ((Vec4)self.press_style.color).w > 0)
 	{
@@ -1084,6 +1085,7 @@ fn Vec2 Label.layout(&self, Element* elem, Constraints constraints) @dynamic
 *>
 fn void Label.paint(&self, Element* elem, Painter* painter) @dynamic
 {
+	if (elem.size.x <= 0.0f || elem.size.y <= 0.0f) return;
 	painter.text_box({ 0, 0 }, self.text, { .font = self.font, .size = self.size, .color = self.color },
 		elem.size.x, self.overflow);
 }

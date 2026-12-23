@@ -116,3 +116,86 @@ fn void clip_resets_on_release() @test
 	test::eq(reused.clips, false);
 	root.append(reused); // attach so ui.free releases it
 }
+
+struct TightBox (Widget)
+{
+	Vec2 fixed;
+}
+
+fn Vec2 TightBox.layout(&self, Element* elem, Constraints constraints) @dynamic
+{
+	(void)constraints;
+	if (elem.children.len() > 0) elem.layout_child(0, cui::tight(self.fixed));
+	return self.fixed;
+}
+
+// Hidden subtrees emit no drawings, block hit testing, drop hover/focus, and
+// suppress raise propagation; showing restores emitting and hit testing.
+fn void hidden_skips_emit_hit_test_and_raise() @test
+{
+	Ui* ui = cui::new_ui(cui_tests::WINDOW);
+	defer ui.free();
+
+	EventRecord rec;
+	Element* probe = ui.@node((EventProbe) { .pref = { 80, 40 }, .rec = &rec });
+	probe.raised = true;
+	Element* bg    = ui.@node((Rectangle) { .size = { 80, 40 } });
+	Element* panel = ui.@node((Stack) { .size = { 80, 40 } }, bg, probe);
+	Element* root  = ui.@node((Stack) { }, panel);
+	ui.build(root);
+	ui.flush();
+
+	test::eq(panel.raise_path, true);
+	test::gt(bg.drawing_count, (sz)0);
+	cui_tests::frame(ui, { 20, 20 });
+	test::eq(ui.hovered == probe, true);
+	ui.focused = probe;
+
+	panel.set_hidden(true);
+	ui.flush();
+
+	test::eq(panel.raise_path, false);
+	test::eq(panel.drawing_count, (sz)0);
+	test::eq(ui.canvas.drawings.len(), (sz)0);
+	test::eq(ui.hovered == null, true);
+	test::eq(ui.focused == probe, false);
+
+	cui_tests::frame(ui, { 20, 20 });
+	test::eq(ui.hovered == probe, false);
+	test::eq(ui.hovered == root, true);
+
+	panel.set_hidden(false);
+	ui.flush();
+
+	test::eq(panel.raise_path, true);
+	test::gt(ui.canvas.drawings.len(), (sz)0);
+	cui_tests::frame(ui, { 20, 20 });
+	test::eq(ui.hovered == probe, true);
+}
+
+// Zero-sized Buttons and Labels must emit zero drawings so collapsed containers
+// never bleed centered button labels or overflowed text at negative offsets.
+fn void zero_size_button_and_label_emit_nothing() @test
+{
+	Ui* ui = cui::new_ui(cui_tests::WINDOW);
+	defer ui.free();
+
+	Element* btn0  = ui.@node((Button) { .label = "Ghost", .label_style = { .size = 14, .color = { 1, 1, 1, 1 } } });
+	Element* btnw0 = ui.@node((Button) { .label = "Narrow", .label_style = { .size = 14, .color = { 1, 1, 1, 1 } } });
+	Element* lbl0  = ui.@node((Label) { .text = "Hidden", .size = 14, .color = { 1, 1, 1, 1 } });
+	Element* lblw0 = ui.@node((Label) { .text = "Flat", .size = 14, .color = { 1, 1, 1, 1 } });
+	Element* root  = ui.@node((Stack) { },
+		ui.@node((TightBox) { .fixed = { 0, 0 } }, btn0),
+		ui.@node((TightBox) { .fixed = { 0, 30 } }, btnw0),
+		ui.@node((TightBox) { .fixed = { 0, 0 } }, lbl0),
+		ui.@node((TightBox) { .fixed = { 0, 30 } }, lblw0)
+	);
+	ui.build(root);
+	ui.flush();
+
+	test::eq(btn0.drawing_count, (sz)0);
+	test::eq(btnw0.drawing_count, (sz)0);
+	test::eq(lbl0.drawing_count, (sz)0);
+	test::eq(lblw0.drawing_count, (sz)0);
+	test::eq(ui.canvas.drawings.len(), (sz)0);
+}

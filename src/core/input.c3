@@ -568,6 +568,7 @@ fn Element* Ui.hit_test(&self, Vec2 point)
 *>
 fn Element* Ui.hit_test_element(&self, Element* element, Vec2 point)
 {
+	if (element.hidden) return null;
 	if (element.transform_slot != NO_TRANSFORM && !element.transform_content)
 	{
 		point = untransform_point(element.placed_transform(), point);

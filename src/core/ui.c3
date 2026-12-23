@@ -373,6 +373,11 @@ struct Element
 	// element that handles nothing and must block everything.
 	bool ignores_pointer;
 
+	// Hidden from emit, hit testing, and raise propagation. Set through
+	// `Element.set_hidden` so hover, capture, and focus leave the subtree and
+	// the next flush re-emits without requiring a size change.
+	bool hidden;
+
 	// Paints — and is hit-tested — after its siblings, whatever order it was
 	// built in. An open dropdown is the whole reason: a popup is a child of the
 	// widget that owns it, so without this it lands in that widget's slot in the
@@ -1761,6 +1766,21 @@ fn void Element.set_offset(&self, Vec2 offset)
 }
 
 <*
+ Hide or show this element and its entire subtree.
+ A hidden element emits no drawings, is skipped by hit testing, and does not
+ propagate `raise_path`; hiding clears hover, capture, and focus inside it.
+
+ @param hidden : `True to hide the subtree, false to show it again.`
+*>
+fn void Element.set_hidden(&self, bool hidden)
+{
+	if (self.hidden == hidden) return;
+	self.hidden = hidden;
+	if (hidden && self.ui != null) self.ui.forget(self);
+	if (self.ui != null) self.ui.paint_pending = true;
+}
+
+<*
  Asks for a pointer shape while this element is hovered. Callable from any hook,
  and `on_hover` is where it usually belongs: most interactive widgets implement
  it already to light themselves up, and a shape is only ever wanted for the
@@ -2056,6 +2076,12 @@ fn Vec2 Ui.layout_element(&self, Element* element, Constraints constraints)
 *>
 fn void Ui.emit(&self, Element* element, Vec2 origin, uint inherited_slot, uint inherited_clip)
 {
+	if (element.hidden)
+	{
+		element.first_drawing = self.canvas.drawings.len();
+		element.drawing_count = 0;
+		return;
+	}
 	Vec2 absolute = origin + element.offset;
 	element.absolute = absolute; // hit testing reads this
 	uint slot = inherited_slot;
@@ -2161,6 +2187,11 @@ fn void Ui.emit(&self, Element* element, Vec2 origin, uint inherited_slot, uint 
 *>
 fn bool Ui.mark_raises(&self, Element* element)
 {
+	if (element.hidden)
+	{
+		element.raise_path = false;
+		return false;
+	}
 	bool held = element.raised;
 	foreach (child : element.children)
 	{

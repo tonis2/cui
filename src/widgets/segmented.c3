@@ -222,6 +222,41 @@ fn void Segmented.paint(&self, Element* elem, Painter* painter) @dynamic
 			.border_radius = s.border_radius,
 		}
 	);
+	paint_focus_ring(elem, painter, s.border_radius);
+}
+
+fn void Segmented.mount(&self, Element* elem) @dynamic
+{
+	elem.focusable = true;
+}
+
+fn bool Segmented.on_key(&self, Element* elem, KeyEvent event) @dynamic
+{
+	if (!event.down || self.options.len == 0) return false;
+	if (event.key == Key.LEFT_ARROW)
+	{
+		sz next = self.selected > 0 ? self.selected - 1 : 0;
+		if (next != self.selected)
+		{
+			self.selected = next;
+			elem.request_paint();
+			if (self.on_change) self.on_change(elem.ui, (usz)next);
+		}
+		return true;
+	}
+	if (event.key == Key.RIGHT_ARROW)
+	{
+		sz last = (sz)self.options.len - 1;
+		sz next = self.selected < last ? self.selected + 1 : last;
+		if (next != self.selected)
+		{
+			self.selected = next;
+			elem.request_paint();
+			if (self.on_change) self.on_change(elem.ui, (usz)next);
+		}
+		return true;
+	}
+	return false;
 }
 
 fn void Segmented.on_hover(&self, Element* elem, bool entered) @dynamic => self.press.hover(elem, entered);
@@ -275,6 +310,22 @@ fn void ToggleButton.paint(&self, Element* elem, Painter* painter) @dynamic
 		}
 	);
 	paint_segment_label(elem.ui, painter, { 0, 0 }, elem.size, self.label, self.on ? s.selected_text : s.text, s);
+	paint_focus_ring(elem, painter, s.border_radius);
+}
+
+fn void ToggleButton.mount(&self, Element* elem) @dynamic
+{
+	elem.focusable = true;
+}
+
+fn bool ToggleButton.on_key(&self, Element* elem, KeyEvent event) @dynamic
+{
+	if (!event.down) return false;
+	if (event.key != Key.RETURN && event.key != Key.KP_RETURN && event.key != Key.SPACE) return false;
+	self.on = !self.on;
+	elem.request_paint();
+	if (self.on_change) self.on_change(elem.ui, self.on);
+	return true;
 }
 
 fn void ToggleButton.on_hover(&self, Element* elem, bool entered) @dynamic

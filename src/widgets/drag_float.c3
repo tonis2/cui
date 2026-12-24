@@ -344,6 +344,12 @@ fn void DragFloat.paint(&self, Element* elem, Painter* painter) @dynamic
 			{ .font = s.font, .size = s.text_size, .color = ink }
 		);
 	}
+	if (!self.editing) paint_focus_ring(elem, painter, s.border_radius);
+}
+
+fn void DragFloat.mount(&self, Element* elem) @dynamic
+{
+	elem.focusable = true;
 }
 
 <*
@@ -459,6 +465,26 @@ fn bool DragFloat.on_key(&self, Element* elem, KeyEvent event) @dynamic
 			elem.set_cursor(self.hovered ? Cursor.RESIZE_H : Cursor.DEFAULT);
 			elem.request_paint();
 			if (changed && self.on_change) self.on_change(elem.ui, self.value);
+			return true;
+		}
+		if (event.down && (event.key == Key.RETURN || event.key == Key.KP_RETURN))
+		{
+			self.enter_edit(elem);
+			return true;
+		}
+		if (event.down && (event.key == Key.LEFT_ARROW || event.key == Key.RIGHT_ARROW))
+		{
+			float dir = event.key == Key.RIGHT_ARROW ? 1.0f : -1.0f;
+			float delta = self.step > 0.0f ? self.step : (self.speed > 0.0f ? self.speed : 0.1f);
+			if (elem.ui.input.modifiers().shift) delta *= 0.1f;
+			float next = self.clamp_value(self.value + dir * delta);
+			if (next != self.value)
+			{
+				self.value = next;
+				elem.request_paint();
+				if (self.on_change) self.on_change(elem.ui, next);
+				if (self.on_commit) self.on_commit(elem.ui, next);
+			}
 			return true;
 		}
 		return false;

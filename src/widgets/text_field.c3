@@ -232,6 +232,7 @@ struct TextField (Widget)
 
 fn void TextField.mount(&self, Element* elem) @dynamic
 {
+	elem.focusable = true;
 	self.ensure();
 }
 

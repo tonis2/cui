@@ -305,6 +305,22 @@ fn Modifiers Input.modifiers(&self)
 }
 
 <*
+ Abstract navigation action for keyboard and gamepad focus control.
+*>
+enum NavAction : char
+{
+	NONE,
+	UP,
+	DOWN,
+	LEFT,
+	RIGHT,
+	ACCEPT,
+	CANCEL,
+	NEXT,
+	PREV,
+}
+
+<*
  Everything the embedder knows about input this frame, in UI coordinates
  (top-left origin, pixels). Fill one per frame and hand it to
  `Ui.process_input`; the reference renderer does this from c3w events.
@@ -324,6 +340,7 @@ struct InputFrame
 	bool scroll_precise;
 	String text;
 	Key[] keys_down;
+	NavAction nav; // optional abstract nav/gamepad action for this frame
 }
 
 // ---------------------------------------------------------------------------
@@ -389,66 +406,88 @@ fn void Ui.process_input(&self, InputFrame frame, float dt)
 
 	Modifiers mods = input.modifiers();
 
-	// Either axis is a scroll. A horizontal-only swipe on a trackpad moves
-	// nothing vertically, and gating on `scroll` alone would drop it entirely.
-	if ((input.scroll != 0 || input.scroll_x != 0) && target)
+	// While a drag-and-drop payload is active, route mouse movement/release to
+	// drag targets instead of normal widget press/move/release dispatch.
+	if (self.dragging_payload)
 	{
-		self.dispatch_mouse(
-			target,
-			{
-				.kind = SCROLL,
-				.mods = mods,
-				.absolute = input.mouse,
-				.scroll = input.scroll,
-				.scroll_x = input.scroll_x,
-				.scroll_precise = input.scroll_precise,
-			}
-		);
+		bool drag_released = !input.down[self.drag_button.ordinal];
+		self.update_drag(hit, drag_released);
 	}
-
-	for (sz b = 0; b < 3; b++)
+	else
 	{
-		MouseButton button = MouseButton::from_ordinal(b);
-		if (input.pressed[b])
+		// Either axis is a scroll. A horizontal-only swipe on a trackpad moves
+		// nothing vertically, and gating on `scroll` alone would drop it entirely.
+		if ((input.scroll != 0 || input.scroll_x != 0) && target)
 		{
-			// A press close enough in time and place to the last one of the same
-			// button continues its click; anything else starts a new one.
-			bool again = self.click_count[b] > 0
-				&& input.time - self.click_time[b] <= DOUBLE_CLICK_TIME
-				&& (input.mouse - self.click_at[b]).length() <= DOUBLE_CLICK_SLOP;
-			self.click_count[b] = again && self.click_count[b] < 255 ? self.click_count[b] + 1 : 1;
-			self.click_time[b] = input.time;
-			self.click_at[b] = input.mouse;
-
-			if (button == MouseButton.LEFT) self.update_focus(hit);
-			Element* consumer = self.dispatch_mouse(
+			self.dispatch_mouse(
 				target,
-				{ .kind = PRESS, .button = button, .mods = mods, .clicks = self.click_count[b], .absolute = input.mouse }
+				{
+					.kind = SCROLL,
+					.mods = mods,
+					.absolute = input.mouse,
+					.scroll = input.scroll,
+					.scroll_x = input.scroll_x,
+					.scroll_precise = input.scroll_precise,
+				}
 			);
-			if (consumer && !self.captured)
+		}
+
+		for (sz b = 0; b < 3; b++)
+		{
+			MouseButton button = MouseButton::from_ordinal(b);
+			if (input.pressed[b])
 			{
-				self.captured = consumer;
-				self.capture_button = button;
+				// A press close enough in time and place to the last one of the same
+				// button continues its click; anything else starts a new one.
+				bool again = self.click_count[b] > 0
+					&& input.time - self.click_time[b] <= DOUBLE_CLICK_TIME
+					&& (input.mouse - self.click_at[b]).length() <= DOUBLE_CLICK_SLOP;
+				self.click_count[b] = again && self.click_count[b] < 255 ? self.click_count[b] + 1 : 1;
+				self.click_time[b] = input.time;
+				self.click_at[b] = input.mouse;
+
+				if (button == MouseButton.LEFT) self.update_focus(hit);
+				Element* consumer = self.dispatch_mouse(
+					target,
+					{ .kind = PRESS, .button = button, .mods = mods, .clicks = self.click_count[b], .absolute = input.mouse }
+				);
+				if (consumer && !self.captured)
+				{
+					self.captured = consumer;
+					self.capture_button = button;
+				}
+			}
+			if (input.released[b])
+			{
+				self.dispatch_mouse(target, { .kind = RELEASE, .button = button, .mods = mods, .clicks = self.click_count[b], .absolute = input.mouse });
+				if (self.captured && button == self.capture_button) self.captured = null;
 			}
 		}
-		if (input.released[b])
-		{
-			self.dispatch_mouse(target, { .kind = RELEASE, .button = button, .mods = mods, .clicks = self.click_count[b], .absolute = input.mouse });
-			if (self.captured && button == self.capture_button) self.captured = null;
-		}
-	}
 
-	if ((input.mouse_delta.x != 0 || input.mouse_delta.y != 0) && target)
-	{
-		self.dispatch_mouse(target, { .kind = MOVE, .mods = mods, .absolute = input.mouse });
+		if ((input.mouse_delta.x != 0 || input.mouse_delta.y != 0) && target)
+		{
+			self.dispatch_mouse(target, { .kind = MOVE, .mods = mods, .absolute = input.mouse });
+		}
 	}
 
 	// Key edges: diff the held-key set against last frame, deliver to the
-	// focused element (bubbling up from it).
+	// focused element (bubbling up from it), then Tab traversal, then shortcuts.
 	foreach (key : frame.keys_down)
 	{
 		if (key_in(self.held_keys.array_view(), key)) continue;
-		if (self.dispatch_key({ .key = key, .down = true })) self.taken_keys.push(key);
+		if (self.dragging_payload && key == Key.ESCAPE)
+		{
+			self.cancel_drag();
+			self.taken_keys.push(key);
+			continue;
+		}
+		bool consumed = self.dispatch_key({ .key = key, .down = true });
+		if (!consumed && key == Key.TAB)
+		{
+			consumed = self.focus_step(mods.shift ? -1 : 1);
+		}
+		if (self.dispatch_shortcut(key, mods, consumed)) consumed = true;
+		if (consumed) self.taken_keys.push(key);
 	}
 	foreach (key : self.held_keys)
 	{
@@ -467,6 +506,8 @@ fn void Ui.process_input(&self, InputFrame frame, float dt)
 	// code runs after the call, both outliving the embedder's per-frame buffer.
 	input.keys_down = self.held_keys.array_view();
 
+	if (frame.nav != NavAction.NONE) (void)self.navigate(frame.nav);
+
 	// Per-frame tick for widgets implementing update().
 	if (self.root) self.tick(self.root, dt);
 
@@ -477,6 +518,11 @@ fn void Ui.process_input(&self, InputFrame frame, float dt)
 	// the dispatch would show the answer to the previous frame's question. The
 	// tree is not rebuilt until the flush, so `hovered` is still a live element
 	// here even when a handler has just condemned it.
+	if (self.dragging_payload)
+	{
+		self.cursor = self.drag_target != null ? Cursor.CLOSED_HAND : Cursor.ARROW;
+		return;
+	}
 	self.cursor = Cursor.ARROW;
 	if (self.hovered != null && !self.hovered.is_disabled())
 	{
@@ -634,18 +680,202 @@ fn void Ui.update_focus(&self, Element* hit)
 {
 	if (hit != null && hit.is_disabled())
 	{
-		self.focused = null;
+		self.set_focus(null, false);
 		return;
 	}
 	for (Element* e = hit; e != null; e = e.parent)
 	{
 		if (&e.widget.on_key)
 		{
-			self.focused = e;
+			self.set_focus(e, false);
 			return;
 		}
 	}
-	self.focused = null;
+	self.set_focus(null, false);
+}
+
+fn Element* find_focus_trap(Element* element) @local
+{
+	if (element.hidden || element.disabled) return null;
+	Element* found = element.focus_trap ? element : null;
+	foreach (child : element.children)
+	{
+		if (child.raise_path) continue;
+		Element* inner = find_focus_trap(child);
+		if (inner != null) found = inner;
+	}
+	foreach (child : element.children)
+	{
+		if (!child.raise_path) continue;
+		Element* inner = find_focus_trap(child);
+		if (inner != null) found = inner;
+	}
+	return found;
+}
+
+fn void collect_focusables(Element* element, List{Element*}* out) @local
+{
+	if (element.hidden || element.disabled) return;
+	if (element.focusable && element.size.x > 0.0f && element.size.y > 0.0f)
+	{
+		out.push(element);
+	}
+	foreach (child : element.children)
+	{
+		if (child.raise_path) continue;
+		collect_focusables(child, out);
+	}
+	foreach (child : element.children)
+	{
+		if (!child.raise_path) continue;
+		collect_focusables(child, out);
+	}
+}
+
+<*
+ Moves focus forward (`delta > 0`) or backward (`delta < 0`) through focusable
+ elements in paint order, wrapping around at both ends and respecting active
+ `focus_trap` scopes (e.g. modal dialogs).
+
+ @param delta : `Direction to step (> 0 forward, < 0 backward).`
+ @return `True when focus landed on an element.`
+*>
+fn bool Ui.focus_step(&self, int delta)
+{
+	if (self.root == null || delta == 0) return false;
+	Element* scope = find_focus_trap(self.root);
+	if (!scope) scope = self.root;
+	@pool()
+	{
+		List{Element*} list;
+		list.tinit();
+		collect_focusables(scope, &list);
+		sz count = list.len();
+		if (count == 0) return false;
+
+		sz current = -1;
+		for (sz i = 0; i < count; i++)
+		{
+			if (list[i] == self.focused)
+			{
+				current = i;
+				break;
+			}
+		}
+
+		sz next;
+		if (current < 0)
+		{
+			next = delta > 0 ? 0 : count - 1;
+		}
+		else
+		{
+			next = (current + (delta > 0 ? 1 : -1) + count) % count;
+		}
+		self.set_focus(list[next], true);
+		return true;
+	};
+}
+
+<*
+ Moves focus geometrically to the best focusable neighbor in unit direction `dir`.
+
+ @param dir : `Unit direction vector ({1,0}, {-1,0}, {0,1}, or {0,-1}).`
+ @return `True when focus moved to a candidate.`
+*>
+fn bool Ui.focus_dir(&self, Vec2 dir)
+{
+	if (self.root == null) return false;
+	Element* scope = find_focus_trap(self.root);
+	if (!scope) scope = self.root;
+	@pool()
+	{
+		List{Element*} list;
+		list.tinit();
+		collect_focusables(scope, &list);
+		if (list.len() == 0) return false;
+
+		if (self.focused == null || !scope.holds(self.focused))
+		{
+			self.set_focus(list[0], true);
+			return true;
+		}
+
+		DriveTarget from = self.focused.drive_target();
+		Vec2 origin = from.center();
+		Vec2 perp_axis = { -dir.y, dir.x };
+		float from_p_lo = math::min(from.min.x * perp_axis.x + from.min.y * perp_axis.y, from.max.x * perp_axis.x + from.max.y * perp_axis.y);
+		float from_p_hi = math::max(from.min.x * perp_axis.x + from.min.y * perp_axis.y, from.max.x * perp_axis.x + from.max.y * perp_axis.y);
+
+		Element* best = null;
+		float best_score = float::max;
+		foreach (cand : list)
+		{
+			if (cand == self.focused) continue;
+			DriveTarget to = cand.drive_target();
+			Vec2 delta = to.center() - origin;
+			float along = delta.x * dir.x + delta.y * dir.y;
+			if (along <= 1.0f) continue;
+
+			float perp = math::abs(delta.x * perp_axis.x + delta.y * perp_axis.y);
+			float to_p_lo = math::min(to.min.x * perp_axis.x + to.min.y * perp_axis.y, to.max.x * perp_axis.x + to.max.y * perp_axis.y);
+			float to_p_hi = math::max(to.min.x * perp_axis.x + to.min.y * perp_axis.y, to.max.x * perp_axis.x + to.max.y * perp_axis.y);
+			bool overlaps = to_p_hi >= from_p_lo && from_p_hi >= to_p_lo;
+			if (!overlaps && along < perp * 0.25f) continue;
+
+			float score = along + perp * 2.5f;
+			if (score < best_score)
+			{
+				best_score = score;
+				best = cand;
+			}
+		}
+		if (best == null) return false;
+		self.set_focus(best, true);
+		return true;
+	};
+}
+
+fn bool Ui.dispatch_tap_key(&self, Key key)
+{
+	bool consumed = self.dispatch_key({ .key = key, .down = true });
+	(void)self.dispatch_key({ .key = key, .down = false });
+	return consumed;
+}
+
+<*
+ Executes an abstract keyboard/gamepad navigation action against the focused element.
+
+ @param action : `Navigation command to dispatch.`
+ @return `True when the action was handled or moved focus.`
+*>
+fn bool Ui.navigate(&self, NavAction action)
+{
+	switch (action)
+	{
+		case NONE:
+			return false;
+		case NEXT:
+			return self.focus_step(1);
+		case PREV:
+			return self.focus_step(-1);
+		case UP:
+			if (self.dispatch_tap_key(Key.UP_ARROW)) return true;
+			return self.focus_dir({ 0.0f, -1.0f });
+		case DOWN:
+			if (self.dispatch_tap_key(Key.DOWN_ARROW)) return true;
+			return self.focus_dir({ 0.0f, 1.0f });
+		case LEFT:
+			if (self.dispatch_tap_key(Key.LEFT_ARROW)) return true;
+			return self.focus_dir({ -1.0f, 0.0f });
+		case RIGHT:
+			if (self.dispatch_tap_key(Key.RIGHT_ARROW)) return true;
+			return self.focus_dir({ 1.0f, 0.0f });
+		case ACCEPT:
+			return self.dispatch_tap_key(Key.RETURN);
+		case CANCEL:
+			return self.dispatch_tap_key(Key.ESCAPE);
+	}
 }
 
 <*

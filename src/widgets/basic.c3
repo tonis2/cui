@@ -805,27 +805,32 @@ const float THUMB_MIN = 24.0;
  Indicator color used when `Scroll.thumb_color` is left at zero alpha.
 *>
 const Color THUMB_COLOR_DEFAULT = { 1.0, 1.0, 1.0, 0.35 };
+const Color THUMB_HOVER_COLOR_DEFAULT = { 1.0, 1.0, 1.0, 0.55 };
 
 <*
- A clipped viewport over one child laid out with unbounded height.
+ A clipped viewport over one child laid out with unbounded height (and
+ optionally unbounded width when `horizontal` is true).
 
- Vertical only — the platform wheel reports a single vertical delta. Takes
- exactly ONE node child (the content); `children[1]` is an internal
- scrollbar-indicator overlay mounted on first layout, so do not append to a
- Scroll.
+ Takes exactly ONE node child (the content). `children[1]` is the internal
+ vertical scrollbar thumb, and when `horizontal` is true `children[2]` is the
+ horizontal thumb. Do not append children to a Scroll directly.
 
- Wheel events over the viewport move the content; at either end the event is left
- unconsumed, so an enclosing Scroll can take over.
+ Wheel events move the content; at either end the event is left unconsumed, so
+ an enclosing Scroll can take over. Both thumbs can be dragged with the pointer.
 *>
 struct Scroll (Widget)
 {
 	Vec2 size; // per axis: 0 = fill the available space
-	float scroll_offset; // px scrolled down, clamped to [0, content - viewport];
-	// settable in the literal for an initial position
+	float scroll_offset; // px scrolled down, clamped to [0, content - viewport]
+	float scroll_offset_x; // px scrolled right when `horizontal` is true
 	float step; // px per wheel unit; 0 = SCROLL_STEP_DEFAULT
 	Vec4 radii; // viewport corner radii (rounded clipping)
 	Color thumb_color; // zero alpha = THUMB_COLOR_DEFAULT
+	Color thumb_hover_color; // zero alpha = THUMB_HOVER_COLOR_DEFAULT
+	bool horizontal; // enable horizontal scrolling and mount horizontal thumb
+	bool no_vertical; // disable vertical scrolling when true
 	float content_extent; // content height, remembered by layout for on_mouse
+	float content_extent_x; // content width, remembered by layout for on_mouse
 	// The viewport and offset the trees below were last painted for, so layout can
 	// tell a resize or a clamp from a pass that moved nothing. See `repaint_trees`.
 	Vec2 painted_viewport;
@@ -848,14 +853,18 @@ fn void repaint_trees(Element* elem)
 }
 
 <*
- The indicator: a pill at the right edge of the viewport, sized and placed by the
- owning Scroll. Non-interactive — it shows the scroll position, it does not take
- drags. Mounted internally by Scroll; apps never build one.
+ Draggable scrollbar indicator pill mounted internally by `Scroll`.
 *>
 struct ScrollThumb (Widget)
 {
 	Color color;
+	Color hover_color;
 	bool visible;
+	bool horizontal;
+	bool hovered;
+	bool dragging;
+	float drag_start_mouse;
+	float drag_start_offset;
 }
 
 <*
@@ -867,14 +876,74 @@ struct ScrollThumb (Widget)
 fn void ScrollThumb.paint(&self, Element* elem, Painter* painter) @dynamic
 {
 	if (!self.visible) return;
-	float r = elem.size.x * 0.5f;
-	painter.rect({ 0, 0 }, elem.size, { .color = self.color, .border_radius = { r, r, r, r } });
+	float r = (self.horizontal ? elem.size.y : elem.size.x) * 0.5f;
+	Color c = self.hovered || self.dragging ? self.hover_color : self.color;
+	painter.rect({ 0, 0 }, elem.size, { .color = c, .border_radius = { r, r, r, r } });
+}
+
+fn void ScrollThumb.on_hover(&self, Element* elem, bool entered) @dynamic
+{
+	self.hovered = entered;
+	if (entered && self.visible)
+	{
+		elem.set_cursor(Cursor.POINTING_HAND);
+	}
+	else if (!entered && !self.dragging)
+	{
+		elem.set_cursor(Cursor.DEFAULT);
+	}
+	elem.request_paint();
+}
+
+fn bool ScrollThumb.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
+{
+	if (!self.visible || elem.parent == null || !elem.parent.is_widget(Scroll)) return false;
+	Element* scroll_elem = elem.parent;
+	Scroll* scroll = scroll_elem.widget_as(Scroll);
+	switch (event.kind)
+	{
+		case PRESS:
+			if (event.button != MouseButton.LEFT) return false;
+			self.dragging = true;
+			self.drag_start_mouse = self.horizontal ? event.absolute.x : event.absolute.y;
+			self.drag_start_offset = self.horizontal ? scroll.scroll_offset_x : scroll.scroll_offset;
+			elem.request_paint();
+			return true;
+		case MOVE:
+			if (!self.dragging) return false;
+			bool show_v = !scroll.no_vertical && scroll.content_extent > scroll_elem.size.y;
+			bool show_h = scroll.horizontal && scroll.content_extent_x > scroll_elem.size.x;
+			float corner = show_v && show_h ? THUMB_WIDTH + THUMB_MARGIN : 0.0f;
+			float track = math::max((self.horizontal ? scroll_elem.size.x : scroll_elem.size.y) - 2 * THUMB_MARGIN - corner, 0.0f);
+			float travel = math::max(track - (self.horizontal ? elem.size.x : elem.size.y), 0.0f);
+			if (travel <= 0.0f) return true;
+			float max_scroll = self.horizontal
+				? math::max(scroll.content_extent_x - scroll_elem.size.x, 0.0f)
+				: math::max(scroll.content_extent - scroll_elem.size.y, 0.0f);
+			float delta = (self.horizontal ? event.absolute.x : event.absolute.y) - self.drag_start_mouse;
+			float next = self.drag_start_offset + (delta / travel) * max_scroll;
+			if (self.horizontal)
+			{
+				scroll.set_scroll(scroll_elem, next, scroll.scroll_offset);
+			}
+			else
+			{
+				scroll.set_scroll(scroll_elem, scroll.scroll_offset_x, next);
+			}
+			return true;
+		case RELEASE:
+			if (event.button != MouseButton.LEFT || !self.dragging) return false;
+			self.dragging = false;
+			elem.request_paint();
+			return true;
+		default:
+			return false;
+	}
 }
 
 <*
- Sizes the viewport, lays the content out with unbounded height, clamps the
- scroll offset to the overflow, and sizes and places the thumb. Mounts the thumb
- on the first run.
+ Sizes the viewport, lays the content out on enabled scrolling axes, clamps
+ scroll offsets, and updates internal thumbs.
 
  @param elem : `The element this widget is attached to.`
  @param constraints : `The size range offered by the parent.`
@@ -883,27 +952,40 @@ fn void ScrollThumb.paint(&self, Element* elem, Painter* painter) @dynamic
 *>
 fn Vec2 Scroll.layout(&self, Element* elem, Constraints constraints) @dynamic
 {
-	// Mount the thumb overlay once, AFTER the content child so it emits (and
-	// paints) on top. Deliberately not Ui.mount / Element.append: those call
-	// request_layout, which from inside the layout pass would re-dirty this
-	// element after layout_element cleared it. Pushed directly and laid out
-	// below in this same call instead.
+	Color color = ((Vec4)self.thumb_color).w > 0 ? self.thumb_color : THUMB_COLOR_DEFAULT;
+	Color hover_color = ((Vec4)self.thumb_hover_color).w > 0 ? self.thumb_hover_color : THUMB_HOVER_COLOR_DEFAULT;
+
 	if (elem.children.len() == 1)
 	{
-		Color color    = ((Vec4)self.thumb_color).w > 0 ? self.thumb_color : THUMB_COLOR_DEFAULT;
-		Element* thumb = elem.ui.@node((ScrollThumb) { .color = color });
+		Element* thumb = elem.ui.@node((ScrollThumb) { .color = color, .hover_color = hover_color });
 		thumb.parent = elem;
 		elem.children.push(thumb);
 	}
+	if (self.horizontal && elem.children.len() == 2)
+	{
+		Element* hthumb = elem.ui.@node((ScrollThumb) { .color = color, .hover_color = hover_color, .horizontal = true });
+		hthumb.parent = elem;
+		elem.children.push(hthumb);
+	}
 
 	Vec2 viewport = constraints.fill(self.size);
-
-	Vec2 content = elem.layout_child(0, cui::loose({ viewport.x, cui::UNBOUNDED }));
+	Vec2 content = elem.layout_child(
+		0,
+		cui::loose(
+			{
+				self.horizontal ? cui::UNBOUNDED : viewport.x,
+				self.no_vertical ? viewport.y : cui::UNBOUNDED,
+			}
+		)
+	);
+	self.content_extent_x = content.x;
 	self.content_extent = content.y;
 
-	float max_scroll = math::max(content.y - viewport.y, 0.0f);
-	self.scroll_offset = math::clamp(self.scroll_offset, 0.0f, max_scroll);
-	elem.place_child(0, { 0, -self.scroll_offset });
+	float max_x = self.horizontal ? math::max(content.x - viewport.x, 0.0f) : 0.0f;
+	float max_y = self.no_vertical ? 0.0f : math::max(content.y - viewport.y, 0.0f);
+	self.scroll_offset_x = math::clamp(self.scroll_offset_x, 0.0f, max_x);
+	self.scroll_offset = math::clamp(self.scroll_offset, 0.0f, max_y);
+	elem.place_child(0, { -self.scroll_offset_x, -self.scroll_offset });
 
 	elem.clips = true;
 	elem.clip_radii = self.radii;
@@ -916,64 +998,167 @@ fn Vec2 Scroll.layout(&self, Element* elem, Constraints constraints) @dynamic
 		repaint_trees(elem.children[0]);
 	}
 
-	// Thumb: proportional length, shown only on overflow.
-	ScrollThumb* thumb = elem.children[1].widget_as(ScrollThumb);
-	bool show          = max_scroll > 0;
-	if (thumb.visible != show)
+	bool show_v = max_y > 0.0f;
+	bool show_h = self.horizontal && max_x > 0.0f;
+	float corner = show_v && show_h ? THUMB_WIDTH + THUMB_MARGIN : 0.0f;
+
+	Element* vthumb_elem = elem.children[1];
+	ScrollThumb* vthumb = vthumb_elem.widget_as(ScrollThumb);
+	vthumb_elem.ignores_pointer = !show_v;
+	if (vthumb.visible != show_v)
 	{
-		thumb.visible = show;
-		elem.children[1].request_paint(); // safe: the paint pass runs after layout
+		vthumb.visible = show_v;
+		vthumb_elem.request_paint();
 	}
-	float track     = math::max(viewport.y - 2 * THUMB_MARGIN, 0.0f);
-	float len       = show ? math::clamp(track * (viewport.y / content.y), THUMB_MIN, track) : 0;
-	Vec2 thumb_size = { show ? THUMB_WIDTH : 0, len };
-	elem.layout_child(1, cui::tight(thumb_size));
-	self.place_thumb(elem, viewport, max_scroll);
+	float vtrack = math::max(viewport.y - 2 * THUMB_MARGIN - corner, 0.0f);
+	float vlen = show_v ? math::clamp(vtrack * (viewport.y / content.y), THUMB_MIN, vtrack) : 0.0f;
+	elem.layout_child(1, cui::tight({ show_v ? THUMB_WIDTH : 0.0f, vlen }));
+
+	if (elem.children.len() >= 3)
+	{
+		Element* hthumb_elem = elem.children[2];
+		ScrollThumb* hthumb = hthumb_elem.widget_as(ScrollThumb);
+		hthumb_elem.ignores_pointer = !show_h;
+		if (hthumb.visible != show_h)
+		{
+			hthumb.visible = show_h;
+			hthumb_elem.request_paint();
+		}
+		float htrack = math::max(viewport.x - 2 * THUMB_MARGIN - corner, 0.0f);
+		float hlen = show_h ? math::clamp(htrack * (viewport.x / content.x), THUMB_MIN, htrack) : 0.0f;
+		elem.layout_child(2, cui::tight({ hlen, show_h ? THUMB_WIDTH : 0.0f }));
+	}
+
+	self.place_thumb(elem, viewport, max_y);
 	return viewport;
 }
 
 <*
- Positions the thumb from `scroll_offset`; shared by layout and the wheel handler
- (which rides the same cheap re-emit as the content set_offset).
+ Positions the scrollbar thumb(s) from the current scroll offsets.
 
  @param elem : `The Scroll element.`
  @param viewport : `The size of the viewport, in pixels.`
- @param max_scroll : `The overflow: content height minus viewport height.`
- @require elem.children.len() == 2 : `The thumb is mounted by Scroll.layout, which must run first.`
+ @param max_scroll : `The vertical overflow: content height minus viewport height.`
+ @require elem.children.len() >= 2 : `The thumb is mounted by Scroll.layout, which must run first.`
 *>
 fn void Scroll.place_thumb(&self, Element* elem, Vec2 viewport, float max_scroll)
 {
-	Element* thumb = elem.children[1];
-	float track    = math::max(viewport.y - 2 * THUMB_MARGIN, 0.0f);
-	float travel   = math::max(track - thumb.size.y, 0.0f);
-	float y        = THUMB_MARGIN + (max_scroll > 0 ? travel * (self.scroll_offset / max_scroll) : 0);
-	thumb.offset = { viewport.x - THUMB_WIDTH - THUMB_MARGIN, y };
+	float max_x = self.horizontal ? math::max(self.content_extent_x - viewport.x, 0.0f) : 0.0f;
+	float corner = max_scroll > 0.0f && max_x > 0.0f ? THUMB_WIDTH + THUMB_MARGIN : 0.0f;
+
+	Element* vthumb = elem.children[1];
+	float vtrack = math::max(viewport.y - 2 * THUMB_MARGIN - corner, 0.0f);
+	float vtravel = math::max(vtrack - vthumb.size.y, 0.0f);
+	float vy = THUMB_MARGIN + (max_scroll > 0.0f ? vtravel * (self.scroll_offset / max_scroll) : 0.0f);
+	vthumb.offset = { viewport.x - THUMB_WIDTH - THUMB_MARGIN, vy };
+
+	if (elem.children.len() >= 3)
+	{
+		Element* hthumb = elem.children[2];
+		float htrack = math::max(viewport.x - 2 * THUMB_MARGIN - corner, 0.0f);
+		float htravel = math::max(htrack - hthumb.size.x, 0.0f);
+		float hx = THUMB_MARGIN + (max_x > 0.0f ? htravel * (self.scroll_offset_x / max_x) : 0.0f);
+		hthumb.offset = { hx, viewport.y - THUMB_WIDTH - THUMB_MARGIN };
+	}
 }
 
 <*
- Moves the content on wheel events. At either end the event is left unconsumed,
- so an enclosing Scroll can pick it up.
+ Clamps and applies scroll offsets without relayout.
+
+ @param elem : `The Scroll element.`
+ @param x : `Requested horizontal offset in pixels.`
+ @param y : `Requested vertical offset in pixels.`
+*>
+fn void Scroll.set_scroll(&self, Element* elem, float x, float y)
+{
+	if (elem.children.len() < 2) return;
+	float max_x = self.horizontal ? math::max(self.content_extent_x - elem.size.x, 0.0f) : 0.0f;
+	float max_y = self.no_vertical ? 0.0f : math::max(self.content_extent - elem.size.y, 0.0f);
+	float nx = math::clamp(x, 0.0f, max_x);
+	float ny = math::clamp(y, 0.0f, max_y);
+	if (nx == self.scroll_offset_x && ny == self.scroll_offset) return;
+
+	self.scroll_offset_x = nx;
+	self.scroll_offset = ny;
+	self.painted_offset = ny;
+	elem.children[0].set_offset({ -nx, -ny });
+	repaint_trees(elem.children[0]);
+	self.place_thumb(elem, elem.size, max_y);
+}
+
+<*
+ Scrolls minimally so `target` sits inside this viewport with `margin` padding.
+
+ @param elem : `The Scroll element.`
+ @param target : `Descendant element to reveal.`
+ @param margin : `Inner margin in pixels.`
+*>
+fn void Scroll.scroll_into_view(&self, Element* elem, Element* target, float margin = 8.0f)
+{
+	if (target == null || elem.size.x <= 0.0f || elem.size.y <= 0.0f) return;
+	Vec2 rel = target.absolute - elem.absolute;
+	float nx = self.scroll_offset_x;
+	float ny = self.scroll_offset;
+
+	if (!self.no_vertical)
+	{
+		if (rel.y < margin)
+		{
+			ny += rel.y - margin;
+		}
+		else if (rel.y + target.size.y > elem.size.y - margin)
+		{
+			ny += (rel.y + target.size.y) - (elem.size.y - margin);
+		}
+	}
+	if (self.horizontal)
+	{
+		if (rel.x < margin)
+		{
+			nx += rel.x - margin;
+		}
+		else if (rel.x + target.size.x > elem.size.x - margin)
+		{
+			nx += (rel.x + target.size.x) - (elem.size.x - margin);
+		}
+	}
+	self.set_scroll(elem, nx, ny);
+}
+
+fn void Scroll.on_child_focused(&self, Element* elem, Element* target) @dynamic
+{
+	self.scroll_into_view(elem, target);
+}
+
+<*
+ Moves the content on wheel events (including horizontal wheel and Shift+wheel
+ when `horizontal` is true). At limits, leaves the event unconsumed so an
+ enclosing Scroll can take over.
 
  @param elem : `The element this widget is attached to.`
  @param event : `The mouse event; only SCROLL is handled.`
- @return `True when the wheel actually moved this Scroll.`
+ @return `True when the wheel moved this Scroll.`
 *>
 fn bool Scroll.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 {
 	if (event.kind != MouseEventKind.SCROLL) return false;
-	float max_scroll = math::max(self.content_extent - elem.size.y, 0.0f);
-	if (max_scroll <= 0) return false;
+	float step = self.step > 0 ? self.step : SCROLL_STEP_DEFAULT;
 
-	// Wheel up (positive) moves the content down: offset shrinks.
-	float step   = self.step > 0 ? self.step : SCROLL_STEP_DEFAULT;
-	float target = math::clamp(self.scroll_offset - event.scroll * step, 0.0f, max_scroll);
-	if (target == self.scroll_offset) return false; // at a limit: let ancestors scroll
+	float dx = event.scroll_x;
+	float dy = event.scroll;
+	if (self.horizontal && dx == 0.0f && event.mods.shift)
+	{
+		dx = dy;
+		dy = 0.0f;
+	}
 
-	self.scroll_offset = target;
-	self.painted_offset = target;
-	elem.children[0].set_offset({ 0, -target }); // offset write + re-emit, no relayout
-	repaint_trees(elem.children[0]);
-	self.place_thumb(elem, elem.size, max_scroll);
+	float max_x = self.horizontal ? math::max(self.content_extent_x - elem.size.x, 0.0f) : 0.0f;
+	float max_y = self.no_vertical ? 0.0f : math::max(self.content_extent - elem.size.y, 0.0f);
+	float tx = self.horizontal ? math::clamp(self.scroll_offset_x - dx * step, 0.0f, max_x) : self.scroll_offset_x;
+	float ty = self.no_vertical ? self.scroll_offset : math::clamp(self.scroll_offset - dy * step, 0.0f, max_y);
+	if (tx == self.scroll_offset_x && ty == self.scroll_offset) return false;
+
+	self.set_scroll(elem, tx, ty);
 	return true;
 }
 
@@ -1093,6 +1278,7 @@ fn void Button.paint(&self, Element* elem, Painter* painter) @dynamic
 		style = hover;
 	}
 	painter.rect({ 0, 0 }, elem.size, style);
+	paint_focus_ring(elem, painter, style.border_radius);
 
 	if (self.label.len == 0) return;
 
@@ -1142,6 +1328,20 @@ fn Vec2 Button.layout(&self, Element* elem, Constraints constraints) @dynamic
  them lines up.
 *>
 const Vec2 BUTTON_LABEL_PAD = { 14.0, 7.0 };
+
+fn void Button.mount(&self, Element* elem) @dynamic
+{
+	elem.focusable = true;
+}
+
+fn bool Button.on_key(&self, Element* elem, KeyEvent event) @dynamic
+{
+	if (!event.down) return false;
+	if (event.key != Key.RETURN && event.key != Key.KP_RETURN && event.key != Key.SPACE) return false;
+	if (self.on_click) self.on_click(elem.ui);
+	if (self.on_press) self.on_press(elem);
+	return true;
+}
 
 <*
  Tracks hover state and repaints.
@@ -1312,6 +1512,7 @@ fn void Checkbox.paint(&self, Element* elem, Painter* painter) @dynamic
 	painter.rect({ 0, top }, { s.box, s.box }, { .color = fill, .border_radius = s.border_radius });
 
 	if (self.checked) painter.icon({ s.box * 0.5f, top + s.box * 0.5f }, s.box, icons::CHECK, s.mark);
+	paint_focus_ring(elem, painter, s.border_radius);
 
 	if (self.label.len == 0) return;
 	Vec2 text = elem.ui.text.measure(s.font, self.label, s.text_size);
@@ -1324,6 +1525,21 @@ fn void Checkbox.paint(&self, Element* elem, Painter* painter) @dynamic
 			.color = s.text_color,
 		}
 	);
+}
+
+fn void Checkbox.mount(&self, Element* elem) @dynamic
+{
+	elem.focusable = true;
+}
+
+fn bool Checkbox.on_key(&self, Element* elem, KeyEvent event) @dynamic
+{
+	if (!event.down) return false;
+	if (event.key != Key.RETURN && event.key != Key.KP_RETURN && event.key != Key.SPACE) return false;
+	self.checked = !self.checked;
+	elem.request_paint();
+	if (self.on_change) self.on_change(elem.ui, self.checked);
+	return true;
 }
 
 fn void Checkbox.on_hover(&self, Element* elem, bool entered) @dynamic
@@ -1547,4 +1763,96 @@ fn void LiveLabel.unmount(&self, Element* elem) @dynamic
 {
 	if (self.shown.len > 0) self.shown.free(mem);
 	self.shown = { };
+}
+
+// ---------------------------------------------------------------------------
+
+<*
+ Spring-animated single-child wrapper driving `set_transform` (and optionally
+ `set_opacity`) while waking `ON_DEMAND` loops only until settled.
+*>
+struct Animated (Widget)
+{
+	Vec2 offset; // target translation offset in px
+	float scale; // target uniform scale (<= 0 means 1.0)
+	float rotation; // target rotation in radians
+	float opacity; // target opacity when `animate_opacity` is true
+	bool animate_opacity;
+	float stiffness; // 0 = Spring default
+	float damping; // 0 = Spring default
+
+	bool initialized;
+	Spring sx;
+	Spring sy;
+	Spring sscale;
+	Spring srot;
+	Spring sop;
+}
+
+fn void Animated.apply(&self, Element* elem)
+{
+	float sc = self.sscale.value;
+	Vec2 half = elem.size * 0.5f;
+	Matrix4f m = matrix::IDENTITY4
+		.translate({ self.sx.value + half.x, self.sy.value + half.y, 0.0f })
+		.rotate_z(self.srot.value)
+		.scale({ sc, sc, 1.0f })
+		.translate({ -half.x, -half.y, 0.0f });
+	elem.set_transform(m);
+	if (self.animate_opacity) elem.set_opacity(self.sop.value);
+}
+
+<*
+ Immediately snaps all animated springs to the current target fields.
+
+ @param elem : `The Animated element.`
+*>
+fn void Animated.snap(&self, Element* elem)
+{
+	float target_scale = self.scale > 0.0f ? self.scale : 1.0f;
+	self.sx.snap(self.offset.x);
+	self.sy.snap(self.offset.y);
+	self.sscale.snap(target_scale);
+	self.srot.snap(self.rotation);
+	self.sop.snap(math::clamp(self.opacity, 0.0f, 1.0f));
+	self.initialized = true;
+	self.apply(elem);
+}
+
+fn void Animated.update(&self, Element* elem, float dt) @dynamic
+{
+	if (!self.initialized)
+	{
+		self.snap(elem);
+		return;
+	}
+	self.sx.stiffness = self.stiffness;
+	self.sx.damping = self.damping;
+	self.sy.stiffness = self.stiffness;
+	self.sy.damping = self.damping;
+	self.sscale.stiffness = self.stiffness;
+	self.sscale.damping = self.damping;
+	self.srot.stiffness = self.stiffness;
+	self.srot.damping = self.damping;
+	self.sop.stiffness = self.stiffness;
+	self.sop.damping = self.damping;
+
+	self.sx.target = self.offset.x;
+	self.sy.target = self.offset.y;
+	self.sscale.target = self.scale > 0.0f ? self.scale : 1.0f;
+	self.srot.target = self.rotation;
+	if (self.animate_opacity) self.sop.target = math::clamp(self.opacity, 0.0f, 1.0f);
+
+	bool moving = false;
+	if (self.sx.step(dt)) moving = true;
+	if (self.sy.step(dt)) moving = true;
+	if (self.sscale.step(dt)) moving = true;
+	if (self.srot.step(dt)) moving = true;
+	if (self.animate_opacity && self.sop.step(dt)) moving = true;
+
+	if (moving)
+	{
+		self.apply(elem);
+		elem.ui.request_frame();
+	}
 }

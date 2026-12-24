@@ -94,6 +94,40 @@ fn float Theme.base_text_size(self) => self.text_size > 0.0f ? self.text_size : 
 fn float Theme.base_radius(self) => self.radius > 0.0f ? self.radius : 6.0f;
 
 <*
+ Returns the focus ring color from the active `Theme` or CUI's default accent.
+
+ @param elem : `The focused element querying the ring color.`
+ @return `Opaque accent color for the focus outline.`
+*>
+fn Color focus_ring_color(Element* elem)
+{
+	if (try theme = theme_of(elem)) return theme.accent;
+	return DARK_THEME.accent;
+}
+
+<*
+ Paints a 2px keyboard/gamepad focus outline around `elem` when it is focused
+ and `elem.ui.focus_visible` is true.
+
+ @param elem : `The element being painted.`
+ @param painter : `Painter collecting this element's drawings.`
+ @param radius : `Corner radii matching the widget border.`
+*>
+fn void paint_focus_ring(Element* elem, Painter* painter, Vec4 radius = { 4.0, 4.0, 4.0, 4.0 })
+{
+	if (!elem.is_focused() || !elem.ui.focus_visible) return;
+	painter.rect(
+		{ 0.0, 0.0 },
+		elem.size,
+		{
+			.border_color = focus_ring_color(elem),
+			.border_width = 2.0,
+			.border_radius = radius,
+		}
+	);
+}
+
+<*
  Uniform corner radius vector derived from `self.radius`.
 
  @return `Per-corner radii {r, r, r, r}.`

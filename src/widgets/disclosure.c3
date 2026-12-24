@@ -138,6 +138,23 @@ fn void Disclosure.paint(&self, Element* elem, Painter* painter) @dynamic
 			.color = style.text,
 		}
 	);
+	paint_focus_ring(elem, painter, style.radius);
+}
+
+fn void Disclosure.mount(&self, Element* elem) @dynamic
+{
+	elem.focusable = true;
+}
+
+fn bool Disclosure.on_key(&self, Element* elem, KeyEvent event) @dynamic
+{
+	if (!event.down) return false;
+	if (event.key != Key.RETURN && event.key != Key.KP_RETURN && event.key != Key.SPACE) return false;
+	self.expanded = !self.expanded;
+	elem.request_layout();
+	elem.request_paint();
+	if (self.on_change) self.on_change(elem.ui, self.expanded);
+	return true;
 }
 
 fn void Disclosure.on_hover(&self, Element* elem, bool entered) @dynamic

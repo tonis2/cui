@@ -263,6 +263,7 @@ fn Element* Dialog.build(&self, Element* elem) @dynamic
 *>
 fn Vec2 Dialog.layout(&self, Element* elem, Constraints constraints) @dynamic
 {
+	elem.focus_trap = self.open && self.modal;
 	if (!self.open)
 	{
 		elem.layout_child(0, cui::tight({ 0, 0 }));
@@ -322,6 +323,8 @@ fn bool Dialog.on_key(&self, Element* elem, KeyEvent event) @dynamic
 		self.set_open(elem, false);
 		return true;
 	}
+	// Let Tab traverse focus inside this modal's focus_trap instead of blocking it.
+	if (event.key == Key.TAB) return false;
 	// The window behind a modal is out of reach, so its shortcuts are too.
 	return self.modal;
 }

@@ -190,6 +190,10 @@ fn void Tabs.paint(&self, Element* elem, Painter* painter) @dynamic
 			{
 				painter.rect({ x, bar_h - ind_h }, { w, ind_h }, { .color = s.indicator });
 			}
+			if (elem.is_focused() && elem.ui.focus_visible)
+			{
+				painter.rect({ x, 0.0f }, { w, bar_h }, { .border_color = focus_ring_color(elem), .border_width = 2.0f });
+			}
 		}
 		else if (is_hover)
 		{
@@ -208,6 +212,40 @@ fn void Tabs.paint(&self, Element* elem, Painter* painter) @dynamic
 		);
 		x += w;
 	}
+}
+
+fn void Tabs.mount(&self, Element* elem) @dynamic
+{
+	elem.focusable = true;
+}
+
+fn bool Tabs.on_key(&self, Element* elem, KeyEvent event) @dynamic
+{
+	if (!event.down || self.labels.len == 0) return false;
+	if (event.key == Key.LEFT_ARROW)
+	{
+		usz next = self.active > 0 ? self.active - 1 : 0;
+		if (next != self.active)
+		{
+			self.active = next;
+			elem.request_layout();
+			if (self.on_change) self.on_change(elem.ui, next);
+		}
+		return true;
+	}
+	if (event.key == Key.RIGHT_ARROW)
+	{
+		usz last = self.labels.len - 1;
+		usz next = self.active < last ? self.active + 1 : last;
+		if (next != self.active)
+		{
+			self.active = next;
+			elem.request_layout();
+			if (self.on_change) self.on_change(elem.ui, next);
+		}
+		return true;
+	}
+	return false;
 }
 
 <*

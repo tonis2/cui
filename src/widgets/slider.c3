@@ -318,6 +318,35 @@ fn void Slider.paint(&self, Element* elem, Painter* painter) @dynamic
 			.color = self.disabled ? s.dim_color : s.value_color,
 		}
 	);
+	paint_focus_ring(elem, painter, s.border_radius);
+}
+
+fn void Slider.mount(&self, Element* elem) @dynamic
+{
+	elem.focusable = true;
+}
+
+fn bool Slider.on_key(&self, Element* elem, KeyEvent event) @dynamic
+{
+	if (self.disabled || !event.down) return false;
+	float dir = 0.0f;
+	if (event.key == Key.LEFT_ARROW) dir = -1.0f;
+	if (event.key == Key.RIGHT_ARROW) dir = 1.0f;
+	if (dir == 0.0f) return false;
+
+	float delta = self.step > 0.0f ? self.step : math::abs(self.max - self.min) * 0.05f;
+	if (elem.ui.input.modifiers().shift) delta *= 0.1f;
+	float lo = math::min(self.min, self.max);
+	float hi = math::max(self.min, self.max);
+	float sign = self.max >= self.min ? 1.0f : -1.0f;
+	float next = math::clamp(self.value + dir * sign * delta, lo, hi);
+	if (next == self.value) return true;
+
+	self.value = next;
+	elem.request_paint();
+	if (self.on_change) self.on_change(elem.ui, next);
+	if (self.on_commit) self.on_commit(elem.ui, next);
+	return true;
 }
 
 <*

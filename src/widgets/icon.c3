@@ -235,8 +235,25 @@ fn void IconButton.paint(&self, Element* elem, Painter* painter) @dynamic
 			}
 		);
 	}
-	if (self.svg.len == 0) return;
-	painter.icon(elem.size * 0.5f, self.icon_size > 0 ? self.icon_size : s.icon_size, self.svg, ink);
+	if (self.svg.len > 0)
+	{
+		painter.icon(elem.size * 0.5f, self.icon_size > 0 ? self.icon_size : s.icon_size, self.svg, ink);
+	}
+	paint_focus_ring(elem, painter, s.border_radius);
+}
+
+fn void IconButton.mount(&self, Element* elem) @dynamic
+{
+	elem.focusable = true;
+}
+
+fn bool IconButton.on_key(&self, Element* elem, KeyEvent event) @dynamic
+{
+	if (self.disabled || !event.down) return false;
+	if (event.key != Key.RETURN && event.key != Key.KP_RETURN && event.key != Key.SPACE) return false;
+	if (self.on_click) self.on_click(elem.ui);
+	if (self.on_press) self.on_press(elem);
+	return true;
 }
 
 <*

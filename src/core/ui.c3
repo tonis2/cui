@@ -270,6 +270,15 @@ interface Widget
 	// Every frame, for animation and polling `ui.input`.
 	fn void update(Element* elem, float dt) @optional;
 
+	// Called on ancestors when a descendant receives keyboard/nav focus.
+	fn void on_child_focused(Element* elem, Element* target) @optional;
+
+	// Drag-and-drop: return true from on_drag_over to accept `payload`.
+	fn bool on_drag_over(Element* elem, DragPayload* payload, Vec2 pos) @optional;
+
+	// Drag-and-drop: delivered to the accepted target when the drag releases.
+	fn bool on_drop(Element* elem, DragPayload* payload, Vec2 pos) @optional;
+
 	// Left the tree, a rebuild included. Frees what the widget allocated.
 	fn void unmount(Element* elem) @optional;
 
@@ -396,6 +405,12 @@ struct Element
 	// Blocks input and dims this element and its descendants once via DISABLED_OPACITY.
 	bool disabled;
 
+	// Participates in Tab / spatial focus traversal when true.
+	bool focusable;
+
+	// Confines Tab / spatial focus traversal inside this subtree (e.g. modal Dialog).
+	bool focus_trap;
+
 	// Paints — and is hit-tested — after its siblings, whatever order it was
 	// built in. An open dropdown is the whole reason: a popup is a child of the
 	// widget that owns it, so without this it lands in that widget's slot in the
@@ -508,9 +523,17 @@ struct Ui
 	float[3] click_time;
 	Vec2[3] click_at;
 	Element* focused; // receiver of key events
+	bool focus_visible; // true when focused via keyboard or NavAction
 	List{Key} held_keys;
 	// Held keys whose press a widget consumed — see `Ui.key_taken`.
 	List{Key} taken_keys;
+	List{Shortcut} shortcuts;
+
+	// Active drag-and-drop state (see dnd.c3).
+	bool dragging_payload;
+	DragPayload drag_payload;
+	MouseButton drag_button;
+	Element* drag_target;
 
 	// Elements are recycled through a free-list so Element* stays stable for
 	// the lifetime of the Ui; all_elements exists only for final cleanup.
@@ -570,6 +593,7 @@ fn Ui* new_ui(Vec2 size)
 	// nothing.
 	ui.held_keys.init(mem, 0);
 	ui.taken_keys.init(mem, 0);
+	ui.shortcuts.init(mem, 0);
 	ui.free_elements.init(mem, 0);
 	ui.all_elements.init(mem, 0);
 	ui.free_transform_slots.init(mem, 0);
@@ -652,6 +676,7 @@ fn void Ui.free(&self)
 	self.build_stack.free();
 	self.held_keys.free();
 	self.taken_keys.free();
+	self.shortcuts.free();
 	self.context.free(); // the list; the values in it are the embedder's
 	self.canvas.free();
 	self.text.free();
@@ -1650,6 +1675,7 @@ fn void Ui.release(&self, Element* element)
 	if (&element.widget.unmount) element.widget.unmount(element);
 	if (element.owns_widget) mem::free(((any)element.widget).ptr);
 	if (element.transform_slot != NO_TRANSFORM) self.free_transform_slots.push(element.transform_slot);
+	self.unbind_shortcuts(element);
 	self.let_go(element);
 	element.children.free();
 	element.local_drawings.free();
@@ -1714,6 +1740,8 @@ fn void Ui.let_go(&self, Element* element)
 	if (self.hovered == element) self.hovered = null;
 	if (self.captured == element) self.captured = null;
 	if (self.focused == element) self.focused = element.parent;
+	if (self.drag_target == element) self.drag_target = null;
+	if (self.drag_payload.source == element) self.drag_payload.source = null;
 }
 
 <*
@@ -1951,12 +1979,81 @@ fn void Element.set_cursor(&self, Cursor cursor)
 }
 
 <*
+ Sets whether this element participates in Tab and spatial focus traversal.
+
+ @param focusable : `True to include this element in focus navigation.`
+ @return `The same element, for chaining.`
+*>
+fn Element* Element.with_focusable(&self, bool focusable)
+{
+	self.focusable = focusable;
+	return self;
+}
+
+<*
+ Confines Tab and spatial focus traversal to this subtree while visible.
+
+ @param trap : `True to trap focus inside this element.`
+ @return `The same element, for chaining.`
+*>
+fn Element* Element.with_focus_trap(&self, bool trap)
+{
+	self.focus_trap = trap;
+	return self;
+}
+
+<*
+ Whether this element currently holds keyboard focus.
+
+ @return `True when elem.ui.focused == elem.`
+*>
+fn bool Element.is_focused(&self) => self.ui != null && self.ui.focused == self;
+
+<*
+ Moves keyboard focus to `next`, updating `focus_visible`, safely dirtying
+ painting widgets (never triggering rebuild on build-only composites), and
+ notifying ancestors via `on_child_focused` when `show_ring` is true.
+
+ @param next : `New focused element, or null to clear focus.`
+ @param show_ring : `True when triggered by keyboard/nav rather than mouse click.`
+*>
+fn void Ui.set_focus(&self, Element* next, bool show_ring = false)
+{
+	Element* old = self.focused;
+	bool ring_changed = self.focus_visible != show_ring;
+	self.focused = next;
+	self.focus_visible = show_ring;
+
+	if (old != next || ring_changed)
+	{
+		if (old != null && &old.widget.paint)
+		{
+			old.dirty.paint = true;
+			self.request_frame_paint();
+		}
+		if (next != null && next != old && &next.widget.paint)
+		{
+			next.dirty.paint = true;
+			self.request_frame_paint();
+		}
+	}
+
+	if (show_ring && next != null)
+	{
+		for (Element* p = next.parent; p != null; p = p.parent)
+		{
+			if (&p.widget.on_child_focused) p.widget.on_child_focused(p, next);
+		}
+	}
+}
+
+<*
  Directs key events to this element (a left click on an element whose widget
  implements `on_key` does the same automatically).
 *>
 fn void Element.request_focus(&self)
 {
-	self.ui.focused = self;
+	self.ui.set_focus(self, false);
 }
 
 <*
@@ -2056,6 +2153,7 @@ fn void Ui.flush(&self)
 		// Before the emit, because the paint order reads what it writes.
 		self.mark_raises(self.root);
 		self.emit(self.root, { 0, 0 }, 0, 0);
+		self.emit_drag_ghost();
 		self.canvas.drawings_dirty = true;
 		self.canvas.clips_dirty = true;
 		self.paint_pending = false;

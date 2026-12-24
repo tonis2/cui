@@ -7,7 +7,7 @@ import image;
 
 alias DescriptorImages = List{DescriptorImageInfo};
 
-faultdef FILE_NOT_FOUND;
+excuse FILE_NOT_FOUND;
 
 <*
  @param out_image : `Receives the created image, which the caller then owns: a DescriptorImageInfo carries only the sampler and the view, so nothing else can destroy it.`

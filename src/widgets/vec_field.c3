@@ -18,6 +18,7 @@ const Color[4] DEFAULT_VEC_ACCENTS @local = { VEC_AXIS_X, VEC_AXIS_Y, VEC_AXIS_Z
  Callback invoked when a `VecField` component changes or commits.
 *>
 alias OnVecChange = fn void(Ui* ui, Vec4 value);
+alias OnVecChangeElem = fn void(Element* elem, Vec4 value);
 
 <*
  Row of 2, 3, or 4 equal-width `DragFloat` inputs sharing bounds, step, and style.
@@ -44,6 +45,8 @@ struct VecField (Widget)
 	DragFloatStyle style;
 	OnVecChange on_change;
 	OnVecChange on_commit;
+	OnVecChangeElem on_change_elem;
+	OnVecChangeElem on_commit_elem;
 }
 
 <*
@@ -80,6 +83,7 @@ fn void vec_field_axis_change(Element* axis_elem, float v) @local
 	if (axis_elem.tag >= 4) return;
 	vf.value[axis_elem.tag] = v;
 	if (vf.on_change) vf.on_change(axis_elem.ui, vf.value);
+	if (vf.on_change_elem) vf.on_change_elem(host, vf.value);
 }
 
 fn void vec_field_axis_commit(Element* axis_elem, float v) @local
@@ -90,6 +94,7 @@ fn void vec_field_axis_commit(Element* axis_elem, float v) @local
 	if (axis_elem.tag >= 4) return;
 	vf.value[axis_elem.tag] = v;
 	if (vf.on_commit) vf.on_commit(axis_elem.ui, vf.value);
+	if (vf.on_commit_elem) vf.on_commit_elem(host, vf.value);
 }
 
 <*

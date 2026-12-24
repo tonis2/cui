@@ -71,16 +71,18 @@ Outside `@canvas`/`@subtree`, use `ui.@node(widget, child_elems...)` (varargs he
    - Pass by pointer (`&my_button`): caller owns the struct and must keep it alive until unmounted.
 2. **Borrowed strings & slices (default)**
    - Nearly all widget strings and slices (`Label.text`, `Button.label`, `Tabs.labels`, `MenuBar.menus`, `Tree.rows`, `Table.columns`, `RichText.spans`, `Element.with_id`, `DragPayload.kind`/`label`) are **borrowed**.
-   - **C3 trap:** A local `const` array lives on the current stack frame; slicing it into a widget creates a dangling pointer. Use module-level globals (`MenuItem[*] FILE_ITEMS = { ... };`), string literals, or heap-owned buffers freed in `unmount` (e.g. `TreeRow.owned()` / `free_tree_rows`).
-3. **Owned / temp-string exceptions**
+   - **C3 trap:** A local `const` array lives on the current stack frame; slicing it into a widget creates a dangling pointer. Use module-level globals (`MenuItem[*] FILE_ITEMS = { ... };`), string literals, or element-scoped helpers below.
+3. **Element-scoped & owned string exceptions**
+   - Inside `build()` (or any element-owned helper), use `elem.fmt(fmt, ...)`, `elem.keep_str(s)`, and `elem.keep_slice(slice)` — allocations are tracked on `elem.build_allocs`, cleared automatically before each rebuild (after releasing old children), and freed on `unmount`. Call `elem.clear_owned()` only when refreshing imperatively outside `build()`.
    - `ToastStack.push` copies `title` and `message` onto `mem` — passing `string::tformat(...)` inside `@pool()` is safe.
    - `LiveLabel.text_of` and `WatchLabel.text_of` must return a `mem`-allocated `String` (the widget owns and frees it when `len > 0`). Returning the literal `""` is allowed and never freed.
    - `Table.cell_text` is called inside `@pool()` during `paint()`, so returning `string::tformat(...)` is safe and avoids heap churn.
 4. **Containers inside widgets**
    - A zeroed `List`, `HashMap`, or `DString` silently allocates from **`tmem`** on its first push and corrupts after the enclosing `@pool()` closes.
    - Always initialize long-lived container fields with `mem` (e.g. `if (!self.items.allocator) self.items.init(mem, 0);`) and call `.free()` in `unmount`.
-5. **Borrowed payloads & subtrees**
+5. **Payloads & borrowed subtrees**
    - `elem.with_data(&state)` and `ui.provide(&state)` store borrowed `any` pointers; the target must outlive the element / `Ui`.
+   - `elem.with_value(val)` heap-copies a value struct onto `elem.user_data` (survives composite rebuilds; freed on release or overwrite).
    - `widgets::borrow_content(ui, elem)` attaches a caller-owned `Element*` so releasing the host detaches it instead of freeing it (used by `Dialog.content` and composite `slots`).
 
 ---
@@ -95,6 +97,12 @@ Every `layout(elem, constraints)` must return a size inside `constraints` (`cons
 - **Wrap containers** (`0` = hug children): `Column`, `Row`, `Card`, `NineSlice`, `Tabs`, `Wrap`, `Grid`, `Button`, `Checkbox`, `Label`.
 
 Helper constructors: `cui::tight(size)`, `cui::loose(max)`, `constraints.deflate(by)`, `constraints.constrain(wanted)`, `constraints.fill(size)`.
+
+### Layout Helpers, Stretch & Conditional Builds
+
+- `Column` / `Row` support `CrossAlign.STRETCH` (two-step CSS-flexbox stretch: fixed cross sizes propagate straight down; wrapping containers re-layout narrower/shorter non-`Spacer` children to match the container's cross extent).
+- `Center` centers a single child in the available (or fixed `size`) box; `Constrained` applies extra `min_size` / `max_size` inside incoming constraints; `Card` also accepts `min_size` / `max_size` when wrapping.
+- `Empty` is a zero-size, pointer-transparent leaf placeholder. Composites may also return `null` directly from `build()` (sized to `{0, 0}` with zero children) instead of building a dummy widget.
 
 ### 2-pass Flex (`Expanded` / `Spacer`)
 
@@ -181,7 +189,8 @@ Built-in widgets follow the **all-or-nothing style convention**: leaving a style
 
 ### Lookups, tags & subtree modifiers
 
-- Name unique elements with `.with_id("save")`, index shared elements with `.with_tag(i)`, attach borrowed context with `.with_data(&item)` (recover via `elem.data_as(Item)`).
+- Name unique elements with `.with_id("save")`, index shared elements with `.with_tag(i)` (read with `elem.find_tag() -> usz?`, distinguishing `0` from unset), attach borrowed context with `.with_data(&item)`, or heap-copy multi-field value context with `.with_value((TabRef){ ... })` (recover via `elem.data_as(T)` or walk parents with `elem.ancestor_data(T)`).
+- Interactive widgets provide `*_elem` callbacks (`on_press`, `on_change_elem`, `on_commit_elem`, `on_submit_elem`) passing the owning `Element*` so shared callbacks can call `elem.find_tag()` / `elem.ancestor_data(T)`. (`Select` passes the `Select` host element and `VecField` passes the `VecField` host element.)
 - Prefer holding `Element*` from `ui.find_id("x")` / `ui.find(T)` or using `ui.@modify_id("x", T; w) { ... };` (one walk instead of two).
 - Use `ui.@walk`, `ui.@each`, and `ui.@each_id` when multiple elements share a type or id.
 - Subtree modifiers cascade without relayout/repaint:
@@ -278,9 +287,11 @@ fn void Meter.paint(&self, Element* elem, Painter* painter) @dynamic
 }
 ```
 
-### Composite widget (with slots)
+### Composite widget (with slots) & stateless `Builder`
 
-A widget with `build()` returns **one** root element (via `@subtree(elem.ui)`). Any child nodes declared under it are saved in `elem.slots` and placed inside `build()` using `widgets::borrow_content(ui, elem.slots[0])`.
+A widget with `build()` returns **one** root element (via `@subtree(elem.ui)`) or `null` to render nothing. Any child nodes declared under it are saved in `elem.slots` and placed inside `build()` using `widgets::borrow_content(ui, elem.slots[0])`.
+
+For stateless reactive views, use `widgets::Builder` with a plain `fn Element*(Element* elem)` instead of declaring a single-use `struct Foo (Widget) { char unused; }`. For single-child wrappers that do need a `layout()` hook, call `elem.layout_passthrough(constraints)`. For custom clickable cards or thumbnails, wrap the child in `widgets::Clickable` (left/right/double click, hover cursor, `Enter`/`Space`, `disabled`).
 
 > **Hybrid widget trap:** If a widget implements **both** `build()` and `paint()` (like `Dialog`), `elem.request_paint()` only repaints its own drawings — call `elem.request_build()` explicitly to regenerate its child subtree.
 
@@ -333,9 +344,25 @@ fn void test_button_click() @test
 
 ---
 
-## 10. Common Pitfalls & AI Agent Checklist
+## 10. Idiomatic Patterns & AI Agent Checklist
 
-- [ ] **No local `const` array slices** passed to widgets — use module globals or heap-owned copies.
+### Avoid this boilerplate
+
+| Don't write | Write instead |
+| --- | --- |
+| Custom `passthrough_layout` helper for single-child wrappers | Omit `layout()` (single-child passthrough is automatic), or call `elem.layout_passthrough(constraints)` |
+| `struct ToolTag (Widget) { ToolKind kind; }` + wrapper `@tree` | `.with_tag(i)` / `.with_value(ctx)` + `elem.find_tag()` / `elem.ancestor_data(T)` with `on_press` / `on_*_elem` |
+| Per-app `UiStrings` arena + `unmount()` on every composite | `elem.fmt(...)`, `elem.keep_str(...)`, `elem.keep_slice(...)` (freed automatically on rebuild/release) |
+| `struct StatusBar (Widget) { char unused; }` | `Builder { .build_fn = &build_status_bar }` |
+| Return `(Rectangle) { .size = { 0, 0 } }` to hide a composite (`0` fills!) | Return `null` from `build()` (or `@node((Empty) {})` inside a `@tree`) |
+| Custom `Shell`/`VDock`/`PaneBody` layout structs | `Column` / `Row` with `CrossAlign.STRETCH` + `Expanded` |
+| `seed_text_field()` helpers + `focused_once` in `update()` | `TextField { .initial_text = ..., .auto_focus = true, .select_on_focus = true }` |
+| Hand-rolled `hovered`/`held`/`PRESS`/`RELEASE` click wrappers | `Clickable { .on_click, .on_press, .on_right_click, .on_double_click }` |
+| `(void)elem;` / `(void)dt;` to silence unused parameters | Omit them — `c3c` does not warn on unused parameters by default; reserve `(void)` for discarding optionals (`T?`) |
+
+### Checklist
+
+- [ ] **No local `const` array slices** passed to widgets — use module globals or `elem.keep_slice(...)`.
 - [ ] **Initialize long-lived containers with `mem`** (`init(mem, 0)`) and free them in `unmount` — zeroed containers silently use `tmem`.
 - [ ] **Only free owned strings when `.len > 0`** (empty literal `""` is never heap-allocated).
 - [ ] **Do not double-release `elem.children`** in `unmount` (e.g. `VirtualList.unmount` frees only `self.slots`, never `slot.elem`).

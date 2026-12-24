@@ -1052,7 +1052,7 @@ fn void? Renderer.rebuild_surface(&self, Ui* ui)
 <*
  Raised when a screenshot is requested on a surface that refused TRANSFER_SRC.
 *>
-faultdef SCREENSHOT_UNSUPPORTED;
+excuse SCREENSHOT_UNSUPPORTED;
 
 <*
  Write the next completed frame to `path` as a PNG.

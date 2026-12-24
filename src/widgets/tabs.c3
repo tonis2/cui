@@ -74,6 +74,7 @@ struct Tabs (Widget)
 	Vec2 size; // per axis: 0 = wrap content
 	TabsStyle style;
 	OnIndex on_change; // optional; fired when the user switches tabs
+	OnIndexElem on_change_elem; // optional; same, handed this tabs element
 	int hovered_tab; // index + 1; 0 = none
 	int pressed_tab; // index + 1; 0 = none
 }
@@ -230,6 +231,7 @@ fn bool Tabs.on_key(&self, Element* elem, KeyEvent event) @dynamic
 			self.active = next;
 			elem.request_layout();
 			if (self.on_change) self.on_change(elem.ui, next);
+			if (self.on_change_elem) self.on_change_elem(elem, next);
 		}
 		return true;
 	}
@@ -242,6 +244,7 @@ fn bool Tabs.on_key(&self, Element* elem, KeyEvent event) @dynamic
 			self.active = next;
 			elem.request_layout();
 			if (self.on_change) self.on_change(elem.ui, next);
+			if (self.on_change_elem) self.on_change_elem(elem, next);
 		}
 		return true;
 	}
@@ -303,6 +306,7 @@ fn bool Tabs.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 					self.active = next;
 					elem.request_layout();
 					if (self.on_change) self.on_change(elem.ui, next);
+					if (self.on_change_elem) self.on_change_elem(elem, next);
 				}
 			}
 			return true;

@@ -68,6 +68,7 @@ struct Disclosure (Widget)
 	float width;
 	DisclosureStyle style;
 	OnToggle on_change;
+	OnToggleElem on_change_elem;
 	bool header_hovered;
 	bool held;
 }
@@ -154,6 +155,7 @@ fn bool Disclosure.on_key(&self, Element* elem, KeyEvent event) @dynamic
 	elem.request_layout();
 	elem.request_paint();
 	if (self.on_change) self.on_change(elem.ui, self.expanded);
+	if (self.on_change_elem) self.on_change_elem(elem, self.expanded);
 	return true;
 }
 
@@ -195,6 +197,7 @@ fn bool Disclosure.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 				elem.request_layout();
 				elem.request_paint();
 				if (self.on_change) self.on_change(elem.ui, self.expanded);
+				if (self.on_change_elem) self.on_change_elem(elem, self.expanded);
 			}
 			return true;
 		default:

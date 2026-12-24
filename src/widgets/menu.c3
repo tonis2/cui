@@ -688,6 +688,7 @@ struct Select (Widget)
 	String[] options; // borrowed
 	usz selected;
 	OnIndex on_change;
+	OnIndexElem on_change_elem;
 	MenuStyle style;
 	float width; // 0 = size to the widest option
 	bool open;
@@ -978,6 +979,7 @@ fn bool SelectOption.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 				select.selected = self.index;
 				select.close(self.host);
 				if (select.on_change) select.on_change(elem.ui, self.index);
+				if (select.on_change_elem) select.on_change_elem(self.host, self.index);
 			}
 			return true;
 		default:

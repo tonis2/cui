@@ -159,6 +159,7 @@ struct Segmented (Widget)
 	String[] options; // borrowed; must outlive the element
 	sz selected; // -1 = none lit
 	OnIndex on_change; // optional; called after the flip, with the new index
+	OnIndexElem on_change_elem; // optional; same, handed this segmented element
 	SegmentedStyle style;
 }
 
@@ -241,6 +242,7 @@ fn bool Segmented.on_key(&self, Element* elem, KeyEvent event) @dynamic
 			self.selected = next;
 			elem.request_paint();
 			if (self.on_change) self.on_change(elem.ui, (usz)next);
+			if (self.on_change_elem) self.on_change_elem(elem, (usz)next);
 		}
 		return true;
 	}
@@ -253,6 +255,7 @@ fn bool Segmented.on_key(&self, Element* elem, KeyEvent event) @dynamic
 			self.selected = next;
 			elem.request_paint();
 			if (self.on_change) self.on_change(elem.ui, (usz)next);
+			if (self.on_change_elem) self.on_change_elem(elem, (usz)next);
 		}
 		return true;
 	}
@@ -269,6 +272,7 @@ fn bool Segmented.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 	{
 		self.selected = chosen;
 		if (self.on_change) self.on_change(elem.ui, (usz)chosen);
+		if (self.on_change_elem) self.on_change_elem(elem, (usz)chosen);
 	}
 	return consumed;
 }
@@ -278,6 +282,7 @@ struct ToggleButton (Widget)
 	String label; // borrowed; must outlive the element
 	bool on;
 	OnToggle on_change; // optional; called after the flip, with the new state
+	OnToggleElem on_change_elem; // optional; same, handed this toggle element
 	SegmentedStyle style;
 	Vec2 size; // per axis: 0 = wrap the label
 	bool hovered;
@@ -325,6 +330,7 @@ fn bool ToggleButton.on_key(&self, Element* elem, KeyEvent event) @dynamic
 	self.on = !self.on;
 	elem.request_paint();
 	if (self.on_change) self.on_change(elem.ui, self.on);
+	if (self.on_change_elem) self.on_change_elem(elem, self.on);
 	return true;
 }
 
@@ -352,6 +358,7 @@ fn bool ToggleButton.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 			if (!inside) return true;
 			self.on = !self.on;
 			if (self.on_change) self.on_change(elem.ui, self.on);
+			if (self.on_change_elem) self.on_change_elem(elem, self.on);
 			return true;
 		default:
 			return false;

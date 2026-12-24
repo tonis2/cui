@@ -170,8 +170,13 @@ struct TextField (Widget)
 	DString text;
 
 	String placeholder; // borrowed; must outlive the element
+	String initial_text; // borrowed; copied into `text` on mount if empty
+	bool auto_focus; // requests focus on mount
+	bool select_on_focus; // selects all text when gaining focus (via mount, Tab, or initial click)
 	OnText on_submit; // optional; Return
 	OnText on_change; // optional; every edit
+	OnTextElem on_submit_elem; // optional; same, handed this text field element
+	OnTextElem on_change_elem; // optional; same, handed this text field element
 	TextFieldStyle style;
 
 	<*
@@ -230,10 +235,42 @@ struct TextField (Widget)
 	float last_edit_time;
 }
 
+fn void TextField.fire_change(&self, Element* elem)
+{
+	String view = self.text.str_view();
+	if (self.on_change) self.on_change(elem.ui, view);
+	if (self.on_change_elem) self.on_change_elem(elem, view);
+}
+
+fn void TextField.fire_submit(&self, Element* elem)
+{
+	String view = self.text.str_view();
+	if (self.on_submit) self.on_submit(elem.ui, view);
+	if (self.on_submit_elem) self.on_submit_elem(elem, view);
+}
+
 fn void TextField.mount(&self, Element* elem) @dynamic
 {
 	elem.focusable = true;
 	self.ensure();
+	if (self.initial_text.len > 0 && self.text.len() == 0)
+	{
+		self.text.append_string(self.initial_text);
+		self.caret = self.length();
+		self.anchor = self.caret;
+		self.mark_edited();
+	}
+	if (self.auto_focus)
+	{
+		elem.request_focus();
+		self.focused = true;
+		if (self.select_on_focus && self.text.len() > 0)
+		{
+			self.anchor = 0;
+			self.caret = self.length();
+		}
+		elem.request_paint();
+	}
 }
 
 // The buffer and internal lists, made if they are not there yet.
@@ -334,7 +371,7 @@ fn void TextField.restore_snapshot(&self, Element* elem, TextSnapshot snap)
 	self.last_edit_kind = EditKind.NONE;
 	self.mark_edited();
 	elem.request_paint();
-	if (self.on_change) self.on_change(elem.ui, self.text.str_view());
+	self.fire_change(elem);
 }
 
 fn void TextField.undo(&self, Element* elem)
@@ -569,6 +606,11 @@ fn void TextField.update(&self, Element* elem, float dt) @dynamic
 	if (focused != self.focused)
 	{
 		self.focused = focused;
+		if (focused && self.select_on_focus && !self.dragging && self.text.len() > 0)
+		{
+			self.anchor = 0;
+			self.caret = self.length();
+		}
 		elem.request_paint();
 	}
 	if (!focused)
@@ -650,7 +692,7 @@ fn void TextField.update(&self, Element* elem, float dt) @dynamic
 	// Unconditional: the printable check above guarantees at least one character
 	// went in, so reaching here is an edit whether or not the length moved — a
 	// selection typed over by the same number of characters is still a change.
-	if (self.on_change) self.on_change(elem.ui, self.text.str_view());
+	self.fire_change(elem);
 }
 
 <*
@@ -728,7 +770,7 @@ fn bool TextField.on_key(&self, Element* elem, KeyEvent event) @dynamic
 				self.delete_selection();
 				self.mark_edited();
 				elem.request_paint();
-				if (self.on_change) self.on_change(elem.ui, self.text.str_view());
+				self.fire_change(elem);
 				return true;
 			case Key.V:
 				self.paste(elem);
@@ -775,7 +817,7 @@ fn bool TextField.on_key(&self, Element* elem, KeyEvent event) @dynamic
 			self.insert(elem, "\n");
 			return true;
 		}
-		if (self.on_submit) self.on_submit(elem.ui, self.text.str_view());
+		self.fire_submit(elem);
 		return true;
 	}
 
@@ -831,7 +873,7 @@ fn void TextField.insert(&self, Element* elem, String text)
 	self.anchor = self.caret;
 	self.mark_edited();
 	elem.request_paint();
-	if (self.on_change) self.on_change(elem.ui, self.text.str_view());
+	self.fire_change(elem);
 }
 
 <*
@@ -858,7 +900,7 @@ fn void TextField.replace_range(&self, Element* elem, usz start, usz count, Stri
 	self.anchor = target;
 	self.mark_edited();
 	elem.request_paint();
-	if (self.on_change) self.on_change(elem.ui, self.text.str_view());
+	self.fire_change(elem);
 }
 
 fn bool TextField.selection_spans_lines(&self)
@@ -908,7 +950,7 @@ fn void TextField.indent_lines(&self, Element* elem)
 	self.caret = caret_after ? sel_b : sel_a;
 	self.mark_edited();
 	elem.request_paint();
-	if (self.on_change) self.on_change(elem.ui, self.text.str_view());
+	self.fire_change(elem);
 }
 
 fn void TextField.outdent_lines(&self, Element* elem)
@@ -964,7 +1006,7 @@ fn void TextField.outdent_lines(&self, Element* elem)
 	self.caret = caret_after ? sel_b : sel_a;
 	self.mark_edited();
 	elem.request_paint();
-	if (self.on_change) self.on_change(elem.ui, self.text.str_view());
+	self.fire_change(elem);
 }
 
 <*
@@ -1025,7 +1067,7 @@ fn bool TextField.apply(&self, Element* elem, Key key)
 			if (self.length() != before)
 			{
 				self.mark_edited();
-				if (self.on_change) self.on_change(elem.ui, self.text.str_view());
+				self.fire_change(elem);
 			}
 		case Key.UP_ARROW:
 		case Key.DOWN_ARROW:
@@ -1208,6 +1250,7 @@ fn bool TextField.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 	{
 		case PRESS:
 			if (event.button != MouseButton.LEFT) return false;
+			bool was_focused = self.focused;
 			elem.request_focus();
 			self.has_preferred_x = false;
 
@@ -1232,6 +1275,16 @@ fn bool TextField.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 					self.scroll = ratio * max_scroll;
 					self.revealed = self.caret + 1;
 				}
+				elem.request_paint();
+				return true;
+			}
+
+			if (self.select_on_focus && !was_focused && event.clicks == 1 && !shift_held(elem.ui) && self.text.len() > 0)
+			{
+				self.focused = true;
+				self.anchor = 0;
+				self.caret = self.length();
+				self.dragging = false;
 				elem.request_paint();
 				return true;
 			}

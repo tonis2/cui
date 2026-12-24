@@ -134,6 +134,8 @@ struct Slider (Widget)
 	bool disabled; // painted dim, and takes no drags
 	OnSlide on_change; // optional; every value the drag passes through
 	OnSlide on_commit; // optional; once, when the button comes up
+	OnSlideElem on_change_elem; // optional; same, handed this slider element
+	OnSlideElem on_commit_elem; // optional; same, handed this slider element
 	SliderStyle style;
 	Vec2 size; // per axis: 0 = fill the width, and the style's height
 	bool dragging;
@@ -345,7 +347,9 @@ fn bool Slider.on_key(&self, Element* elem, KeyEvent event) @dynamic
 	self.value = next;
 	elem.request_paint();
 	if (self.on_change) self.on_change(elem.ui, next);
+	if (self.on_change_elem) self.on_change_elem(elem, next);
 	if (self.on_commit) self.on_commit(elem.ui, next);
+	if (self.on_commit_elem) self.on_commit_elem(elem, next);
 	return true;
 }
 
@@ -399,6 +403,7 @@ fn bool Slider.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 			self.dragging = false;
 			elem.request_paint();
 			if (self.on_commit) self.on_commit(elem.ui, self.value);
+			if (self.on_commit_elem) self.on_commit_elem(elem, self.value);
 			return true;
 		default:
 			return false;
@@ -424,4 +429,5 @@ fn void Slider.take(&self, Element* elem, float x)
 	self.value = taken;
 	elem.request_paint();
 	if (self.on_change) self.on_change(elem.ui, taken);
+	if (self.on_change_elem) self.on_change_elem(elem, taken);
 }

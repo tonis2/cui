@@ -43,6 +43,11 @@ fn void IconButton.describe(&self, Element* elem, Description* out) @dynamic
 	}
 }
 
+fn void Clickable.describe(&self, Element* elem, Description* out) @dynamic
+{
+	if (self.disabled) out.value = "disabled";
+}
+
 fn void Disclosure.describe(&self, Element* elem, Description* out) @dynamic
 {
 	out.text = self.label;

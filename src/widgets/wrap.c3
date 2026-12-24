@@ -60,7 +60,9 @@ fn Vec2 Wrap.layout(&self, Element* elem, Constraints constraints) @dynamic
 			{
 				case CENTER: offset = (height - child.size.y) * 0.5f;
 				case END: offset = height - child.size.y;
-				case START: break;
+				case START:
+				case STRETCH:
+					break;
 			}
 			elem.place_child(i, { cursor, y + offset });
 			cursor += child.size.x + self.gap_x;

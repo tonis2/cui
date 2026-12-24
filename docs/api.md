@@ -39,8 +39,11 @@ motion, gestures, and headless driving. No Vulkan or windowing dependency.
 | Symbol | Notes |
 | --- | --- |
 | `with_id(String)` / `has_id(String)` | Borrowed lookup name |
-| `with_tag(usz)` | Numeric index/code for shared callbacks |
-| `with_data(any)` / `data_as($Type) -> $Type*?` | Borrowed typed payload (`BAD_USER_DATA` fault on miss/mismatch) |
+| `with_tag(usz)` / `find_tag() -> usz?` | Numeric index/code (`has_tag` distinguishes `0` from unset; `find_tag` walks ancestors, `TAG_NOT_FOUND` on miss) |
+| `with_data(any)` / `with_value(val)` | Borrowed payload (`with_data`) or heap-copied value surviving rebuilds (`with_value`, freed on release/overwrite) |
+| `data_as($Type)` / `ancestor_data($Type) -> $Type*?` | Typed lookup on self or walking ancestors (`BAD_USER_DATA` excuse on miss/mismatch) |
+| `fmt(String, args...)` / `keep_str(String)` / `keep_slice(slice)` / `clear_owned()` | Element-scoped heap strings/slices (`build_allocs`); cleared before each rebuild and freed on release |
+| `layout_passthrough(Constraints) -> Vec2` | Single-child constraint passthrough at `{0, 0}`, or clamped zero when empty |
 | `with_opacity(float)` / `set_opacity(float)` | Subtree opacity in `[0, 1]` (re-emits only; skips emit at `0`) |
 | `with_disabled(bool)` / `set_disabled(bool)` / `is_disabled()` | Dims subtree once (`DISABLED_OPACITY = 0.45`), blocks input except tooltip hover & wheel scroll |
 | `set_hidden(bool)` | Hides from emit/hit-test and clears hover/capture/focus inside |
@@ -60,7 +63,7 @@ motion, gestures, and headless driving. No Vulkan or windowing dependency.
 ### `interface Widget` (all methods `@optional`)
 
 - `mount(Element* elem)` — ran once before first layout; parent chain is wired.
-- `build(Element* elem) -> Element*` — returns one subtree (`@subtree`); declared children sit in `elem.slots`.
+- `build(Element* elem) -> Element*` — returns one subtree (`@subtree`), or `null` to size to `{0, 0}`; declared children sit in `elem.slots`.
 - `layout(Element* elem, Constraints constraints) -> Vec2` — sizes/places children via `layout_child`/`place_child`/`layout_children`.
 - `paint(Element* elem, Painter* painter)` — draws element-local primitives.
 - `on_mouse(Element* elem, MouseEvent event) -> bool` — return `true` to consume (consuming `PRESS` captures until `RELEASE`).
@@ -118,8 +121,8 @@ before `DEFAULT_*_STYLE` (`Style.resolved()` skips `Theme`).
 ### Theme & Shared Helpers
 
 - `Theme`, `DARK_THEME`, `LIGHT_THEME`, `theme_of(Element*) -> Theme*?`, `focus_ring_color(Element*)`, `paint_focus_ring(Element*, Painter*, Vec4 radius = {4,4,4,4})`.
-- Helpers: `Insets`, `insets_all(float)`, `MainAlign` (`START`, `CENTER`, `END`, `SPACE_BETWEEN`), `CrossAlign` (`START`, `CENTER`, `END`), `align_in(...)`, `borrow_content(Ui*, Element*)`.
-- Common callbacks: `OnClick = fn void(Ui*)`, `OnPress = fn void(Element*)`, `OnToggle = fn void(Ui*, bool)`, `OnIndex = fn void(Ui*, usz)`, `OnText = fn void(Ui*, String)`, `OnSlide = fn void(Ui*, float)`, `OnSlideElem = fn void(Element*, float)`, `LiveTextFn = fn String(Element*)`, `ViewBuilder = fn Element*(Ui*)`, `ViewBuilderCtx = fn Element*(Ui*, any ctx)`.
+- Helpers: `Insets`, `insets_all(float)`, `MainAlign` (`START`, `CENTER`, `END`, `SPACE_BETWEEN`), `CrossAlign` (`START`, `CENTER`, `END`, `STRETCH`), `align_in(...)`, `borrow_content(Ui*, Element*)`.
+- Common callbacks: `OnClick = fn void(Ui*)`, `OnPress = fn void(Element*)`, `OnToggle = fn void(Ui*, bool)`, `OnToggleElem = fn void(Element*, bool)`, `OnIndex = fn void(Ui*, usz)`, `OnIndexElem = fn void(Element*, usz)`, `OnText = fn void(Ui*, String)`, `OnTextElem = fn void(Element*, String)`, `OnSlide = fn void(Ui*, float)`, `OnSlideElem = fn void(Element*, float)`, `OnVecChangeElem = fn void(Element*, Vec4)`, `OnColorElem = fn void(Element*, Color)`, `OnKeybindElem = fn void(Element*, Key, Modifiers)`, `WidgetBuilder = fn Element*(Element*)`, `LiveTextFn = fn String(Element*)`, `ViewBuilder = fn Element*(Ui*)`, `ViewBuilderCtx = fn Element*(Ui*, any ctx)`.
 
 ### Layout, Surface & Navigation
 
@@ -130,13 +133,17 @@ before `DEFAULT_*_STYLE` (`Style.resolved()` skips `Theme`).
 | `Expanded` / `Spacer` | Flex share (`flex`) and flexible gap (`flex`, `min_size`) inside `Row`/`Column` |
 | `Padding` | Single-child insets (`insets`) |
 | `Stack` | Overlapping absolute container (`size`; place children with `set_offset`) |
-| `Card` | Content-wrapping panel with optional shadow (`size`, `style`, `insets`, `shadow`, `shadow_color`) |
+| `Empty` | Zero-size, pointer-transparent leaf placeholder |
+| `Builder` | Stateless composite wrapper backed by `WidgetBuilder build_fn` (may return `null`) |
+| `Center` | Fills space (unless `size` fixes an axis) and centers its single child |
+| `Constrained` | Applies extra `min_size` / `max_size` around a single child within incoming constraints |
+| `Card` | Content-wrapping panel with optional shadow (`size`, `min_size`, `max_size`, `style`, `insets`, `shadow`, `shadow_color`) |
 | `NineSlice` | Content-wrapping 9-slice textured panel (`size`, `NineSliceStyle style`, `insets`) |
 | `Clip` | Rounded SDF clip wrapper (`radii`) |
 | `Anchored` | Pins child to edge/corner (`h`, `v`, `margin`), transparent to pointer |
 | `Scroll` | Clipped 2D viewport with draggable thumbs (`horizontal`, `no_vertical`, `step`, `radii`, `set_scroll`, `scroll_into_view`) |
 | `Grid` / `Wrap` | Uniform grid (`cell`, `gap_x`, `gap_y`) and wrapping flow (`gap_x`, `gap_y`, `cross_align`) |
-| `Tabs` | Tab strip with optional state-preserving child pages (`labels`, `active`, `on_change`, `TabsStyle`) |
+| `Tabs` | Tab strip with optional state-preserving child pages (`labels`, `active`, `on_change`, `on_change_elem`, `TabsStyle`) |
 | `SplitPane` | Two-pane draggable divider (`axis`, `ratio`, `first_px`, `fixed_first`, `min_first`, `min_second`, `on_change`) |
 | `OverlayStack` / `OverlayItem` | Stably z-sorted layers (`OverlayLayer`: `BASE`, `HUD`, `WINDOW`, `MODAL`, `TOAST`; `blocks_pointer`) |
 | `Animated` | Spring-driven `set_transform` (+ optional `opacity`) wrapper (`offset`, `scale`, `rotation`, `stiffness`, `damping`, `snap`) |
@@ -145,19 +152,20 @@ before `DEFAULT_*_STYLE` (`Style.resolved()` skips `Theme`).
 
 | Widget | Purpose / key fields |
 | --- | --- |
+| `Clickable` | Single-child passthrough click wrapper (`on_click`, `on_press`, `on_right_click`, `on_double_click`, `cursor`, `disabled`, `Enter`/`Space`) |
 | `Button` | Focusable click button (`label`, `style`, `hover_style`, `press_style`, `label_style`, `on_click`, `on_press`) |
-| `Checkbox` | Focusable toggle box (`label`, `checked`, `on_change`, `CheckboxStyle`) |
-| `ToggleButton` | Latching toggle button (`on`, `label`, `on_change`, `SegmentedStyle`) |
-| `Segmented` | Mutual-exclusion option strip (`options`, `selected`, `on_change`, `SegmentedStyle`) |
+| `Checkbox` | Focusable toggle box (`label`, `checked`, `on_change`, `on_change_elem`, `CheckboxStyle`) |
+| `ToggleButton` | Latching toggle button (`on`, `label`, `on_change`, `on_change_elem`, `SegmentedStyle`) |
+| `Segmented` | Mutual-exclusion option strip (`options`, `selected`, `on_change`, `on_change_elem`, `SegmentedStyle`) |
 | `Icon` / `IconButton` | SVG icon leaf and clickable icon button (`svg`, `active`, `danger`, `dimmed`, `disabled`, `on_click`, `on_press`) |
 | `IconStrip` | Compact grouped icon toggle/action strip (`cells`, `paint_icon`, `IconStripStyle`) |
-| `Slider` | Focusable track slider (`label`, `value`, `min`, `max`, `step`, `curve`, `decimals`, `on_change`, `on_commit`) |
+| `Slider` | Focusable track slider (`label`, `value`, `min`, `max`, `step`, `curve`, `decimals`, `on_change`, `on_commit`, `on_change_elem`, `on_commit_elem`) |
 | `DragFloat` | Scrubbable + click-to-type numeric field (`label`, `suffix`, `accent`, `value`, `min`, `max`, `speed`, `step`, `on_change`, `on_commit`, `on_change_elem`, `on_commit_elem`) |
-| `VecField` | 2–4 `DragFloat` row (`components`, `value`, `label`, `label_width`, `axis_labels`, `axis_accents`, `set_value`, `vec2`/`vec3`/`vec4`, `OnVecChange`) |
-| `ColorPicker` | HSVA square + hue/alpha bars + swatch + hex input (`value`, `hide_alpha`, `set_color`, `OnColor`). Helpers: `INVALID_COLOR`, `rgb_to_hsv`, `hsv_to_rgb`, `parse_hex_color`, `format_hex_color` |
-| `KeybindButton` | Press-any-key / chord capture button (`key`, `mods`, `chord`, `clearable`, `placeholder`, `prompt`, `OnKeybind`) |
-| `TextField` | Single/multiline editable text with selection, undo/redo, clipboard (`placeholder`, `multiline`, `value`, `set_text`, `on_change`, `on_submit`) |
-| `Disclosure` | Collapsible header + content (`label`, `expanded`, `on_change`, `DisclosureStyle`) |
+| `VecField` | 2–4 `DragFloat` row (`components`, `value`, `label`, `label_width`, `axis_labels`, `axis_accents`, `set_value`, `vec2`/`vec3`/`vec4`, `OnVecChange`, `on_change_elem`, `on_commit_elem` receiving `VecField` host) |
+| `ColorPicker` | HSVA square + hue/alpha bars + swatch + hex input (`value`, `hide_alpha`, `set_color`, `OnColor`, `on_change_elem`, `on_commit_elem`). Helpers: `INVALID_COLOR`, `rgb_to_hsv`, `hsv_to_rgb`, `parse_hex_color`, `format_hex_color` |
+| `KeybindButton` | Press-any-key / chord capture button (`key`, `mods`, `chord`, `clearable`, `placeholder`, `prompt`, `OnKeybind`, `on_change_elem`) |
+| `TextField` | Single/multiline editable text with selection, undo/redo, clipboard (`placeholder`, `initial_text`, `auto_focus`, `select_on_focus`, `multiline`, `value`, `set_text`, `on_change`, `on_submit`, `on_change_elem`, `on_submit_elem`) |
+| `Disclosure` | Collapsible header + content (`label`, `expanded`, `on_change`, `on_change_elem`, `DisclosureStyle`) |
 | `Steps` | Breadcrumb/pipeline step indicator (`steps`, `current`, `on_click`, `StepsStyle`) |
 
 ### Text, Feedback, HUD & World Anchoring
@@ -182,7 +190,7 @@ before `DEFAULT_*_STYLE` (`Style.resolved()` skips `Theme`).
 | `Table` | Sticky sortable/resizable virtualized data grid (`columns`, `row_count`, `cell_text`, `paint_cell`, `SortDir`, `CellAlign`, `OnTableSort`, `on_select`, `on_double_click`, `column_width`, `set_scroll`, `scroll_to`, `select`) |
 | `Tree` / `EmptyStateTree` | Flat-list indented tree with icons, toggles, double-click, keyboard nav (`rows`, `selected`, `on_select`, `on_toggle`, `on_context`, `on_row_toggle`, `on_pick`, `on_double_click`, `TreeRow.owned`, `free_tree_rows`) |
 | `FileBrowser` | Directory browser widget (`directory`, `go_to`, `FileBrowserStyle`) |
-| `MenuBar` / `Select` | Top menu bar and dropdown selector (`Menu`, `MenuItem`, `MenuQuery`, `PopupPanel`) |
+| `MenuBar` / `Select` | Top menu bar and dropdown selector (`Menu`, `MenuItem`, `MenuQuery`, `PopupPanel`, `Select.on_change_elem` receiving `Select` host) |
 | `ContextMenu` | Pointer-anchored searchable popup menu (`items`, `searchable`, `open_at`, `on_choose`, `on_dismiss`) |
 | `Dialog` | Floating/modal draggable titled panel (`title`, `body`, `body_ctx`, `content`, `open`, `modal`, `close_outside`, `popup`, `set_open`, `toggle`) |
 | `ConfirmDialog` / `ChoiceDialog` | Prebuilt modal confirmation and multi-button choice dialogs (built on `Question`) |

@@ -200,9 +200,14 @@ const usz MAX_WATCHES = 8;
 const float DISABLED_OPACITY = 0.45f;
 
 <*
- Excuse raised by `Element.data_as` when `user_data` is unset or holds a different type.
+ Excuse raised by `Element.data_as` / `Element.ancestor_data` when `user_data` is unset or holds a different type.
 *>
 excuse BAD_USER_DATA;
+
+<*
+ Excuse raised by `Element.find_tag` when no element in the ancestor chain was stamped with `with_tag`.
+*>
+excuse TAG_NOT_FOUND;
 
 <*
  Linear RGBA, 0..1 per channel. Alpha 0 also means "unset" wherever a style
@@ -338,7 +343,10 @@ struct Element
 	// resolve it. Empty = unkeyed. Borrowed — the string
 	// must outlive the element (a literal is ideal).
 	usz tag; // optional app-chosen index/code for shared callbacks
-	any user_data; // optional borrowed app payload for shared callbacks
+	bool has_tag; // distinguishes an explicit tag of 0 from untagged
+	any user_data; // optional borrowed or owned app payload for shared callbacks
+	bool owns_user_data; // true when user_data was heap-copied by with_value
+	List{void*} build_allocs; // heap allocations owned by this element for its current build
 	Element* parent;
 	List{Element*} children;
 
@@ -632,10 +640,10 @@ fn void Ui.provide(&self, any value)
 }
 
 <*
- The fault `inherit` raises when nothing in the tree provided the type — so a
+ The excuse `inherit` raises when nothing in the tree provided the type — so a
  lookup asserts with `!!` or degrades with `if (try v = elem.inherit(T))`.
 *>
-faultdef NOT_PROVIDED;
+excuse NOT_PROVIDED;
 
 <*
  The provided value of a type. See `Ui.provide`.
@@ -918,11 +926,11 @@ macro void Ui.@watching(&self, Element* element, WatchKind kind; @body())
 }
 
 <*
- The fault `find` / `find_id` (and the `get_widget` twins built on them) raise
+ The excuse `find` / `find_id` (and the `get_widget` twins built on them) raise
  when the tree holds no matching node — so a lookup guards with
  `if (try elem = ui.find(Dial))` or asserts with `!!`.
 *>
-faultdef WIDGET_NOT_FOUND;
+excuse WIDGET_NOT_FOUND;
 
 <*
  Query the retained tree by widget type: the first element whose widget is
@@ -1015,7 +1023,23 @@ fn Element* Element.with_id(&self, String id)
 fn Element* Element.with_tag(&self, usz tag)
 {
 	self.tag = tag;
+	self.has_tag = true;
 	return self;
+}
+
+<*
+ Walks this element and its ancestors for the nearest tag set by `with_tag`.
+
+ @return `The nearest tag value.`
+ @return? TAG_NOT_FOUND : `No element in this chain was tagged.`
+*>
+fn usz? Element.find_tag(&self)
+{
+	for (Element* e = self; e != null; e = e.parent)
+	{
+		if (e.has_tag) return e.tag;
+	}
+	return TAG_NOT_FOUND~;
 }
 
 <*
@@ -1026,12 +1050,40 @@ fn Element* Element.with_tag(&self, usz tag)
 *>
 fn Element* Element.with_data(&self, any data)
 {
+	if (self.owns_user_data && self.user_data.ptr != null)
+	{
+		mem::free(self.user_data.ptr);
+		self.owns_user_data = false;
+	}
 	self.user_data = data;
 	return self;
 }
 
 <*
- Recovers the typed pointer attached with `with_data`.
+ Copies a value onto the heap and attaches it to this element for shared
+ callbacks. Survives composite rebuilds and is freed when the element is
+ released or overwritten.
+
+ @param val : `Value struct or scalar to copy (must not be a pointer).`
+ @require @kindof(val) != POINTER : `Pass a value to with_value (use with_data for borrowed pointers).`
+ @return `The same element, for chaining.`
+*>
+macro Element* Element.with_value(&self, val)
+{
+	if (self.owns_user_data && self.user_data.ptr != null)
+	{
+		mem::free(self.user_data.ptr);
+	}
+	var $Type = $Typeof(val);
+	$Type* copy = mem::new($Type);
+	*copy = val;
+	self.user_data = copy;
+	self.owns_user_data = true;
+	return self;
+}
+
+<*
+ Recovers the typed pointer attached with `with_data` or `with_value`.
 
  @param $Type : `The expected payload type itself, not its pointer.`
  @return `Pointer to the payload.`
@@ -1041,6 +1093,79 @@ macro Element.data_as(&self, $Type)
 {
 	if (try $Type* hit = anycast(self.user_data, $Type)) return hit;
 	return BAD_USER_DATA~;
+}
+
+<*
+ Walks this element and its ancestors for the nearest `user_data` matching `$Type`.
+
+ @param $Type : `The expected payload type itself, not its pointer.`
+ @return `Pointer to the payload.`
+ @return? BAD_USER_DATA : `No element in this chain holds a $Type payload.`
+*>
+macro Element.ancestor_data(&self, $Type)
+{
+	for (Element* e = self; e != null; e = e.parent)
+	{
+		if (try $Type* hit = anycast(e.user_data, $Type)) return hit;
+	}
+	return BAD_USER_DATA~;
+}
+
+<*
+ Frees all strings and slices previously allocated via `fmt`, `keep_str`, or
+ `keep_slice` on this element. Called automatically before each composite
+ rebuild and on element release.
+*>
+fn void Element.clear_owned(&self)
+{
+	foreach (p : self.build_allocs) mem::free(p);
+	self.build_allocs.clear();
+}
+
+<*
+ Copies a non-empty string onto the heap and ties its lifetime to this element
+ (freed on the next rebuild or unmount).
+
+ @param s : `Source string to copy.`
+ @return `Owned copy valid until the next rebuild or release (or "" when empty).`
+*>
+fn String Element.keep_str(&self, String s)
+{
+	if (s.len == 0) return "";
+	String copy = s.copy(mem);
+	self.build_allocs.push(copy.ptr);
+	return copy;
+}
+
+<*
+ Formats a string directly onto the heap and ties its lifetime to this element
+ (freed on the next rebuild or unmount).
+
+ @param fmt : `Format string, as string::format.`
+ @return `Owned formatted string valid until the next rebuild or release.`
+*>
+fn String Element.fmt(&self, String fmt, args...)
+{
+	String s = string::format(mem, fmt, ...args);
+	if (s.ptr != null) self.build_allocs.push(s.ptr);
+	return s;
+}
+
+<*
+ Copies a slice onto the heap and ties its lifetime to this element (freed on
+ the next rebuild or unmount).
+
+ @param slice : `Source slice to copy.`
+ @return `Owned copy valid until the next rebuild or release.`
+*>
+macro Element.keep_slice(&self, slice)
+{
+	var $Elem = $Typeof(slice[0]);
+	if (slice.len == 0) return ($Elem[]){ };
+	$Elem[] copy = mem::new_array($Elem, (sz)slice.len);
+	copy[..] = slice[..];
+	self.build_allocs.push(copy.ptr);
+	return copy;
 }
 
 <*
@@ -1673,6 +1798,9 @@ fn void Ui.release(&self, Element* element)
 	element.slots.free();
 
 	if (&element.widget.unmount) element.widget.unmount(element);
+	if (element.owns_user_data && element.user_data.ptr != null) mem::free(element.user_data.ptr);
+	element.clear_owned();
+	element.build_allocs.free();
 	if (element.owns_widget) mem::free(((any)element.widget).ptr);
 	if (element.transform_slot != NO_TRANSFORM) self.free_transform_slots.push(element.transform_slot);
 	self.unbind_shortcuts(element);
@@ -1764,6 +1892,7 @@ fn Element* Ui.alloc_element(&self)
 	element.children.init(mem, 0);
 	element.slots.init(mem, 0);
 	element.local_drawings.init(mem, 0);
+	element.build_allocs.init(mem, 0);
 	element.opacity = 1.0f;
 	return element;
 }
@@ -2114,6 +2243,21 @@ fn void Element.layout_children(&self, Constraints constraints)
 	foreach (child : self.children) self.ui.layout_element(child, constraints);
 }
 
+<*
+ Passes constraints straight through to the first child at `{0, 0}`, or returns
+ `{0, 0}` clamped to `constraints` when empty.
+
+ @param constraints : `The size range offered to this element.`
+ @return `The clamped child size, or clamped zero when there are no children.`
+*>
+fn Vec2 Element.layout_passthrough(&self, Constraints constraints)
+{
+	if (self.children.len() == 0) return constraints.constrain({ 0.0f, 0.0f });
+	Vec2 child = self.layout_child(0, constraints);
+	self.place_child(0, { 0.0f, 0.0f });
+	return constraints.constrain(child);
+}
+
 // ---------------------------------------------------------------------------
 // Frame flush: build pass, then layout pass, then paint + emit pass.
 
@@ -2198,13 +2342,17 @@ fn void Ui.build_element(&self, Element* element)
 			}
 		}
 		element.children.clear();
+		element.clear_owned();
 		Element* subtree;
 		self.@watching(element, WatchKind.BUILD)
 		{
 			subtree = element.widget.build(element);
 		};
-		subtree.parent = element;
-		element.children.push(subtree);
+		if (subtree != null)
+		{
+			subtree.parent = element;
+			element.children.push(subtree);
+		}
 		element.request_layout();
 	}
 	foreach (child : element.children) self.build_element(child);
@@ -2264,13 +2412,25 @@ fn Vec2 Ui.layout_element(&self, Element* element, Constraints constraints)
 		size = constraints.fill(element.auto_size(((any)element.widget).ptr));
 		element.layout_children(loose(size));
 	}
-	else if (&element.widget.build || element.children.len() == 1)
+	else if (&element.widget.build)
 	{
-		// Single-child passthrough: a composite (`build()`) or a bare
-		// single-child wrapper (such as a tag/context widget with no `layout`
-		// or `size` field) takes its child's size instead of expanding to
-		// `constraints.max` and squashing siblings in a Row/Column.
-		// Implement `layout` or add a `Vec2 size` field to override.
+		if (element.children.len() > 0)
+		{
+			size = element.layout_child(0, constraints);
+			element.place_child(0, { 0, 0 });
+		}
+		else
+		{
+			size = constraints.constrain({ 0.0f, 0.0f });
+		}
+	}
+	else if (element.children.len() == 1)
+	{
+		// Single-child passthrough: a bare single-child wrapper (such as a
+		// tag/context widget with no `layout` or `size` field) takes its
+		// child's size instead of expanding to `constraints.max` and squashing
+		// siblings in a Row/Column. Implement `layout` or add a `Vec2 size`
+		// field to override.
 		size = element.layout_child(0, constraints);
 		element.place_child(0, { 0, 0 });
 	}

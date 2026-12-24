@@ -14,6 +14,7 @@ import std::math;
  Callback invoked when a `KeybindButton` captures or clears a binding.
 *>
 alias OnKeybind = fn void(Ui* ui, Key key, Modifiers mods);
+alias OnKeybindElem = fn void(Element* elem, Key key, Modifiers mods);
 
 <*
  Visual style for `KeybindButton`. A zero `height` selects the active `Theme`
@@ -91,6 +92,7 @@ struct KeybindButton (Widget)
 	Vec2 size; // per axis: 0 = auto size from text and style
 	KeybindButtonStyle style;
 	OnKeybind on_change;
+	OnKeybindElem on_change_elem;
 
 	bool listening;
 	bool hovered;
@@ -277,6 +279,7 @@ fn bool KeybindButton.on_key(&self, Element* elem, KeyEvent event) @dynamic
 		elem.request_layout();
 		elem.request_paint();
 		if (changed && self.on_change) self.on_change(elem.ui, self.key, self.mods);
+		if (changed && self.on_change_elem) self.on_change_elem(elem, self.key, self.mods);
 		return true;
 	}
 	if (self.chord && cui::is_modifier_key(event.key))
@@ -292,6 +295,7 @@ fn bool KeybindButton.on_key(&self, Element* elem, KeyEvent event) @dynamic
 	elem.request_layout();
 	elem.request_paint();
 	if (changed && self.on_change) self.on_change(elem.ui, self.key, self.mods);
+	if (changed && self.on_change_elem) self.on_change_elem(elem, self.key, self.mods);
 	return true;
 }
 

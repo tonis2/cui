@@ -65,6 +65,7 @@ enum CrossAlign
 	START,
 	CENTER,
 	END,
+	STRETCH,
 }
 
 <*
@@ -89,13 +90,17 @@ fn Vec2 align_in(Vec2 outer, Vec2 inner, CrossAlign h, CrossAlign v, Vec2 margin
 	Vec2 pos;
 	switch (h)
 	{
-		case START: pos.x = margin.x;
+		case START:
+		case STRETCH:
+			pos.x = margin.x;
 		case CENTER: pos.x = (outer.x - inner.x) / 2;
 		case END: pos.x = outer.x - inner.x - margin.x;
 	}
 	switch (v)
 	{
-		case START: pos.y = margin.y;
+		case START:
+		case STRETCH:
+			pos.y = margin.y;
 		case CENTER: pos.y = (outer.y - inner.y) / 2;
 		case END: pos.y = outer.y - inner.y - margin.y;
 	}
@@ -209,6 +214,10 @@ fn Vec2 Column.layout(&self, Element* elem, Constraints constraints) @dynamic
 		self.size.y > 0 ? math::min(self.size.y, constraints.max.y) : constraints.max.y,
 	};
 
+	bool stretch     = self.cross_align == CrossAlign.STRETCH;
+	bool fixed_cross = (self.size.x > 0.0f || constraints.min.x == constraints.max.x) && avail.x < cui::UNBOUNDED * 0.5f;
+	float cross_min  = (stretch && fixed_cross) ? avail.x : 0.0f;
+
 	float total_flex = 0;
 	for (sz i = 0; i < count; i++) total_flex += flex_weight(elem.children[i]);
 
@@ -217,7 +226,7 @@ fn Vec2 Column.layout(&self, Element* elem, Constraints constraints) @dynamic
 		for (sz i = 0; i < count; i++)
 		{
 			float remaining = math::max(avail.y - content, 0.0f);
-			Vec2 child_size = elem.layout_child(i, cui::loose({ avail.x, remaining }));
+			Vec2 child_size = elem.layout_child(i, { .min = { cross_min, 0.0f }, .max = { avail.x, remaining } });
 			content += child_size.y;
 			if (i + 1 < count) content += self.gap;
 			cross = math::max(cross, child_size.x);
@@ -236,7 +245,7 @@ fn Vec2 Column.layout(&self, Element* elem, Constraints constraints) @dynamic
 			}
 			else
 			{
-				child_size = elem.layout_child(i, cui::loose({ avail.x, cui::UNBOUNDED }));
+				child_size = elem.layout_child(i, { .min = { cross_min, 0.0f }, .max = { avail.x, cui::UNBOUNDED } });
 			}
 			content += child_size.y;
 			if (i + 1 < count) content += self.gap;
@@ -251,7 +260,7 @@ fn Vec2 Column.layout(&self, Element* elem, Constraints constraints) @dynamic
 		{
 			if (flex_weight(elem.children[i]) > 0.0f) continue;
 			float remaining = math::max(avail.y - fixed - total_gap, 0.0f);
-			Vec2 child_size = elem.layout_child(i, cui::loose({ avail.x, remaining }));
+			Vec2 child_size = elem.layout_child(i, { .min = { cross_min, 0.0f }, .max = { avail.x, remaining } });
 			fixed += child_size.y;
 			cross = math::max(cross, child_size.x);
 		}
@@ -271,7 +280,7 @@ fn Vec2 Column.layout(&self, Element* elem, Constraints constraints) @dynamic
 			}
 			else
 			{
-				child_size = elem.layout_child(i, { .min = { 0.0f, share }, .max = { avail.x, share } });
+				child_size = elem.layout_child(i, { .min = { cross_min, share }, .max = { avail.x, share } });
 			}
 			cross = math::max(cross, child_size.x);
 		}
@@ -286,6 +295,31 @@ fn Vec2 Column.layout(&self, Element* elem, Constraints constraints) @dynamic
 			self.size.y > 0 ? self.size.y : content,
 		}
 	);
+
+	if (stretch && !fixed_cross && own.x > 0.0f)
+	{
+		bool relayout_any = false;
+		for (sz i = 0; i < count; i++)
+		{
+			Element* child = elem.children[i];
+			if (child.is_widget(Spacer) || child.size.x == own.x) continue;
+			if (flex_weight(child) > 0.0f && avail.y < cui::UNBOUNDED * 0.5f)
+			{
+				elem.layout_child(i, cui::tight({ own.x, child.size.y }));
+			}
+			else
+			{
+				elem.layout_child(i, { .min = { own.x, 0.0f }, .max = { own.x, avail.y } });
+			}
+			relayout_any = true;
+		}
+		if (relayout_any)
+		{
+			content = count > 1 ? self.gap * (float)(count - 1) : 0.0f;
+			for (sz i = 0; i < count; i++) content += elem.children[i].size.y;
+			if (self.size.y == 0.0f) own = constraints.constrain({ own.x, content });
+		}
+	}
 
 	float leftover = math::max(own.y - content, 0.0f);
 	float cursor   = 0;
@@ -340,6 +374,10 @@ fn Vec2 Row.layout(&self, Element* elem, Constraints constraints) @dynamic
 		self.size.y > 0 ? math::min(self.size.y, constraints.max.y) : constraints.max.y,
 	};
 
+	bool stretch     = self.cross_align == CrossAlign.STRETCH;
+	bool fixed_cross = (self.size.y > 0.0f || constraints.min.y == constraints.max.y) && avail.y < cui::UNBOUNDED * 0.5f;
+	float cross_min  = (stretch && fixed_cross) ? avail.y : 0.0f;
+
 	float total_flex = 0;
 	for (sz i = 0; i < count; i++) total_flex += flex_weight(elem.children[i]);
 
@@ -348,7 +386,7 @@ fn Vec2 Row.layout(&self, Element* elem, Constraints constraints) @dynamic
 		for (sz i = 0; i < count; i++)
 		{
 			float remaining = math::max(avail.x - content, 0.0f);
-			Vec2 child_size = elem.layout_child(i, cui::loose({ remaining, avail.y }));
+			Vec2 child_size = elem.layout_child(i, { .min = { 0.0f, cross_min }, .max = { remaining, avail.y } });
 			content += child_size.x;
 			if (i + 1 < count) content += self.gap;
 			cross = math::max(cross, child_size.y);
@@ -367,7 +405,7 @@ fn Vec2 Row.layout(&self, Element* elem, Constraints constraints) @dynamic
 			}
 			else
 			{
-				child_size = elem.layout_child(i, cui::loose({ cui::UNBOUNDED, avail.y }));
+				child_size = elem.layout_child(i, { .min = { 0.0f, cross_min }, .max = { cui::UNBOUNDED, avail.y } });
 			}
 			content += child_size.x;
 			if (i + 1 < count) content += self.gap;
@@ -382,7 +420,7 @@ fn Vec2 Row.layout(&self, Element* elem, Constraints constraints) @dynamic
 		{
 			if (flex_weight(elem.children[i]) > 0.0f) continue;
 			float remaining = math::max(avail.x - fixed - total_gap, 0.0f);
-			Vec2 child_size = elem.layout_child(i, cui::loose({ remaining, avail.y }));
+			Vec2 child_size = elem.layout_child(i, { .min = { 0.0f, cross_min }, .max = { remaining, avail.y } });
 			fixed += child_size.x;
 			cross = math::max(cross, child_size.y);
 		}
@@ -402,7 +440,7 @@ fn Vec2 Row.layout(&self, Element* elem, Constraints constraints) @dynamic
 			}
 			else
 			{
-				child_size = elem.layout_child(i, { .min = { share, 0.0f }, .max = { share, avail.y } });
+				child_size = elem.layout_child(i, { .min = { share, cross_min }, .max = { share, avail.y } });
 			}
 			cross = math::max(cross, child_size.y);
 		}
@@ -417,6 +455,31 @@ fn Vec2 Row.layout(&self, Element* elem, Constraints constraints) @dynamic
 			self.size.y > 0 ? self.size.y : cross,
 		}
 	);
+
+	if (stretch && !fixed_cross && own.y > 0.0f)
+	{
+		bool relayout_any = false;
+		for (sz i = 0; i < count; i++)
+		{
+			Element* child = elem.children[i];
+			if (child.is_widget(Spacer) || child.size.y == own.y) continue;
+			if (flex_weight(child) > 0.0f && avail.x < cui::UNBOUNDED * 0.5f)
+			{
+				elem.layout_child(i, cui::tight({ child.size.x, own.y }));
+			}
+			else
+			{
+				elem.layout_child(i, { .min = { 0.0f, own.y }, .max = { avail.x, own.y } });
+			}
+			relayout_any = true;
+		}
+		if (relayout_any)
+		{
+			content = count > 1 ? self.gap * (float)(count - 1) : 0.0f;
+			for (sz i = 0; i < count; i++) content += elem.children[i].size.x;
+			if (self.size.x == 0.0f) own = constraints.constrain({ content, own.y });
+		}
+	}
 
 	float leftover = math::max(own.x - content, 0.0f);
 	float cursor   = 0;
@@ -543,6 +606,8 @@ const Color CARD_SHADOW_COLOR = { 0.0, 0.0, 0.0, 0.45 };
 struct Card (Widget)
 {
 	Vec2 size; // per axis: 0 = wrap content
+	Vec2 min_size; // minimum wrapped size per axis when `size` is 0
+	Vec2 max_size; // maximum wrapped size per axis when `size` is 0
 	RectStyle style;
 	Insets insets;
 	float shadow; // drop shadow blur in px; 0 = no shadow
@@ -550,8 +615,9 @@ struct Card (Widget)
 }
 
 <*
- Lays children out loosely inside the insets (capped by any fixed `size` axis)
- and sizes to the largest child plus insets unless `size` fixes an axis.
+ Lays children out loosely inside the insets (capped by any fixed `size` or
+ `max_size` axis) and sizes to the largest child plus insets (floored by
+ `min_size`) unless `size` fixes an axis.
 
  @param elem : `The element this widget is attached to.`
  @param constraints : `The size range offered by the parent.`
@@ -563,13 +629,15 @@ fn Vec2 Card.layout(&self, Element* elem, Constraints constraints) @dynamic
 		self.insets.left + self.insets.right,
 		self.insets.top + self.insets.bottom,
 	};
-	Vec2 avail = {
-		self.size.x > 0 ? math::min(self.size.x, constraints.max.x) : constraints.max.x,
-		self.size.y > 0 ? math::min(self.size.y, constraints.max.y) : constraints.max.y,
-	};
+	float avail_x = self.size.x > 0
+		? math::min(self.size.x, constraints.max.x)
+		: (self.max_size.x > 0 ? math::min(self.max_size.x, constraints.max.x) : constraints.max.x);
+	float avail_y = self.size.y > 0
+		? math::min(self.size.y, constraints.max.y)
+		: (self.max_size.y > 0 ? math::min(self.max_size.y, constraints.max.y) : constraints.max.y);
 	Constraints inner = cui::loose({
-		math::max(avail.x - pad.x, 0.0f),
-		math::max(avail.y - pad.y, 0.0f),
+		math::max(avail_x - pad.x, 0.0f),
+		math::max(avail_y - pad.y, 0.0f),
 	});
 
 	Vec2 content = { 0, 0 };
@@ -581,12 +649,9 @@ fn Vec2 Card.layout(&self, Element* elem, Constraints constraints) @dynamic
 		content.y = math::max(content.y, child.y);
 	}
 
-	return constraints.constrain(
-		{
-			self.size.x > 0 ? self.size.x : content.x + pad.x,
-			self.size.y > 0 ? self.size.y : content.y + pad.y,
-		}
-	);
+	float w = self.size.x > 0 ? self.size.x : math::max(content.x + pad.x, self.min_size.x);
+	float h = self.size.y > 0 ? self.size.y : math::max(content.y + pad.y, self.min_size.y);
+	return constraints.constrain({ w, h });
 }
 
 <*
@@ -1395,10 +1460,13 @@ fn bool Button.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
  `fn void rig_toggled(Ui* ui, bool on) { ui.inherit(App)!!.with_rig = on; }`
 *>
 alias OnToggle = fn void(Ui* ui, bool checked);
+alias OnToggleElem = fn void(Element* elem, bool checked);
 // A row, an option or an item, by its index.
 alias OnIndex = fn void(Ui* ui, usz index);
+alias OnIndexElem = fn void(Element* elem, usz index);
 // Typed text, a submitted line or a chosen path.
 alias OnText = fn void(Ui* ui, String text);
+alias OnTextElem = fn void(Element* elem, String text);
 
 <*
  How a Checkbox is drawn.
@@ -1472,6 +1540,7 @@ struct Checkbox (Widget)
 	String label; // borrowed; must outlive the element, as every widget's string must
 	bool checked;
 	OnToggle on_change; // optional; called after the flip, with the new state
+	OnToggleElem on_change_elem; // optional; same, handed this checkbox's element
 	CheckboxStyle style;
 	Vec2 size; // per axis: 0 = wrap the box and the label
 	bool hovered;
@@ -1539,6 +1608,7 @@ fn bool Checkbox.on_key(&self, Element* elem, KeyEvent event) @dynamic
 	self.checked = !self.checked;
 	elem.request_paint();
 	if (self.on_change) self.on_change(elem.ui, self.checked);
+	if (self.on_change_elem) self.on_change_elem(elem, self.checked);
 	return true;
 }
 
@@ -1572,6 +1642,7 @@ fn bool Checkbox.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 			self.checked = !self.checked;
 			elem.request_paint();
 			if (self.on_change) self.on_change(elem.ui, self.checked);
+			if (self.on_change_elem) self.on_change_elem(elem, self.checked);
 			return true;
 		default:
 			return false;
@@ -1969,4 +2040,262 @@ fn void Animated.update(&self, Element* elem, float dt) @dynamic
 		self.apply(elem);
 		elem.ui.request_frame();
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Utility widgets: Empty, Builder, Center, Constrained, Clickable
+
+<*
+ Zero-size, pointer-transparent placeholder leaf for conditional slots in a
+ `@tree` body.
+*>
+struct Empty (Widget)
+{
+	char _placeholder; // C3 forbids zero-sized structs
+}
+
+<*
+ Marks the element transparent to pointer hit testing.
+
+ @param elem : `The element this widget is attached to.`
+*>
+fn void Empty.mount(&self, Element* elem) @dynamic
+{
+	elem.ignores_pointer = true;
+}
+
+<*
+ Returns zero size clamped to the incoming constraints.
+
+ @param elem : `The element this widget is attached to.`
+ @param constraints : `The size range offered by the parent.`
+ @return `Zero clamped to constraints.`
+*>
+fn Vec2 Empty.layout(&self, Element* elem, Constraints constraints) @dynamic
+{
+	return constraints.constrain({ 0.0f, 0.0f });
+}
+
+<*
+ Function signature for `Builder`. Returning `null` builds an empty `{0, 0}` element.
+*>
+alias WidgetBuilder = fn Element*(Element* elem);
+
+<*
+ Stateless composite wrapper backed by a plain builder function, avoiding
+ single-use `struct Foo (Widget) { char unused; }` boilerplate.
+*>
+struct Builder (Widget)
+{
+	WidgetBuilder build_fn;
+}
+
+<*
+ Calls `build_fn(elem)` if set, or returns `null` to render nothing.
+
+ @param elem : `The element this widget is attached to.`
+ @return `The built subtree root, or null.`
+*>
+fn Element* Builder.build(&self, Element* elem) @dynamic
+{
+	return self.build_fn ? self.build_fn(elem) : null;
+}
+
+<*
+ Fills the offered space (unless `size` fixes an axis) and centers its single
+ child within it.
+*>
+struct Center (Widget)
+{
+	Vec2 size; // per axis: 0 = fill the available space
+}
+
+<*
+ Lays the single child out loosely inside `own` and places it at the center.
+
+ @param elem : `The element this widget is attached to.`
+ @param constraints : `The size range offered by the parent.`
+ @return `The resolved outer size.`
+*>
+fn Vec2 Center.layout(&self, Element* elem, Constraints constraints) @dynamic
+{
+	Vec2 own = constraints.fill(self.size);
+	if (elem.children.len() > 0)
+	{
+		Vec2 child = elem.layout_child(0, cui::loose(own));
+		elem.place_child(0, align_in(own, child, CrossAlign.CENTER, CrossAlign.CENTER));
+	}
+	return own;
+}
+
+<*
+ Imposes extra minimum and/or maximum bounds around a single child while
+ staying inside incoming constraints.
+*>
+struct Constrained (Widget)
+{
+	Vec2 min_size; // 0 = no extra minimum on that axis
+	Vec2 max_size; // 0 = no extra maximum on that axis
+}
+
+<*
+ Clamps incoming constraints with `min_size` / `max_size`, lays out the single
+ child at `{0, 0}`, and returns the clamped size.
+
+ @param elem : `The element this widget is attached to.`
+ @param constraints : `The size range offered by the parent.`
+ @return `The clamped child size, or clamped inner minimum when empty.`
+*>
+fn Vec2 Constrained.layout(&self, Element* elem, Constraints constraints) @dynamic
+{
+	float min_x = math::max(constraints.min.x, self.min_size.x);
+	float min_y = math::max(constraints.min.y, self.min_size.y);
+	float max_x = self.max_size.x > 0.0f ? math::min(constraints.max.x, self.max_size.x) : constraints.max.x;
+	float max_y = self.max_size.y > 0.0f ? math::min(constraints.max.y, self.max_size.y) : constraints.max.y;
+	max_x = math::max(max_x, constraints.min.x);
+	max_y = math::max(max_y, constraints.min.y);
+	min_x = math::min(min_x, max_x);
+	min_y = math::min(min_y, max_y);
+	Constraints inner = { .min = { min_x, min_y }, .max = { max_x, max_y } };
+	if (elem.children.len() == 0) return constraints.constrain(inner.min);
+	Vec2 child = elem.layout_child(0, inner);
+	elem.place_child(0, { 0.0f, 0.0f });
+	return constraints.constrain(child);
+}
+
+<*
+ Single-child passthrough wrapper providing left click, right click, double
+ click, hover cursor, and keyboard activation (`Enter` / `Space`).
+*>
+struct Clickable (Widget)
+{
+	OnClick on_click;
+	OnPress on_press;
+	OnPress on_right_click;
+	OnPress on_double_click;
+	Cursor cursor; // DEFAULT resolves to POINTING_HAND
+	bool disabled;
+	bool hovered;
+	bool held;
+	bool right_held;
+}
+
+<*
+ Marks the element focusable when enabled.
+
+ @param elem : `The element this widget is attached to.`
+*>
+fn void Clickable.mount(&self, Element* elem) @dynamic
+{
+	elem.focusable = !self.disabled;
+}
+
+<*
+ Passes constraints straight through to the single child at `{0, 0}`.
+
+ @param elem : `The element this widget is attached to.`
+ @param constraints : `The size range offered by the parent.`
+ @return `The child size clamped to constraints.`
+*>
+fn Vec2 Clickable.layout(&self, Element* elem, Constraints constraints) @dynamic
+{
+	return elem.layout_passthrough(constraints);
+}
+
+<*
+ Tracks hover state and applies the configured cursor (defaulting to `POINTING_HAND`).
+
+ @param elem : `The element this widget is attached to.`
+ @param entered : `True when the pointer entered, false when it left.`
+*>
+fn void Clickable.on_hover(&self, Element* elem, bool entered) @dynamic
+{
+	self.hovered = entered;
+	if (entered)
+	{
+		Cursor want = self.cursor != Cursor.DEFAULT ? self.cursor : Cursor.POINTING_HAND;
+		elem.set_cursor(self.disabled ? Cursor.DEFAULT : want);
+	}
+	else
+	{
+		elem.set_cursor(Cursor.DEFAULT);
+	}
+}
+
+<*
+ Handles left/right click and double-click gestures, consuming presses to capture
+ until release.
+
+ @param elem : `The element this widget is attached to.`
+ @param event : `The mouse event.`
+ @return `True when the event was consumed.`
+*>
+fn bool Clickable.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
+{
+	if (self.disabled)
+	{
+		if (event.button == MouseButton.LEFT)
+		{
+			if (event.kind == MouseEventKind.RELEASE) self.held = false;
+			return event.kind == MouseEventKind.PRESS || event.kind == MouseEventKind.RELEASE;
+		}
+		if (event.button == MouseButton.RIGHT && self.on_right_click != null)
+		{
+			if (event.kind == MouseEventKind.RELEASE) self.right_held = false;
+			return event.kind == MouseEventKind.PRESS || event.kind == MouseEventKind.RELEASE;
+		}
+		return false;
+	}
+	switch (event.kind)
+	{
+		case PRESS:
+			if (event.button == MouseButton.LEFT)
+			{
+				self.held = true;
+				if (event.clicks >= 2 && self.on_double_click) self.on_double_click(elem);
+				return true;
+			}
+			if (event.button == MouseButton.RIGHT && self.on_right_click != null)
+			{
+				self.right_held = true;
+				return true;
+			}
+			return false;
+		case RELEASE:
+			if (event.button == MouseButton.LEFT && self.held)
+			{
+				self.held = false;
+				if (elem.contains_local(event.pos))
+				{
+					if (self.on_click) self.on_click(elem.ui);
+					if (self.on_press) self.on_press(elem);
+				}
+				return true;
+			}
+			if (event.button == MouseButton.RIGHT && self.right_held)
+			{
+				self.right_held = false;
+				if (elem.contains_local(event.pos) && self.on_right_click) self.on_right_click(elem);
+				return true;
+			}
+			return false;
+		default:
+			return false;
+	}
+}
+
+<*
+ Activates `on_click` / `on_press` on `Enter` or `Space` when focused and enabled.
+
+ @param elem : `The element this widget is attached to.`
+ @param event : `The key edge event.`
+ @return `True when the key activated this clickable.`
+*>
+fn bool Clickable.on_key(&self, Element* elem, KeyEvent event) @dynamic
+{
+	if (self.disabled || !event.down) return false;
+	if (event.key != Key.RETURN && event.key != Key.KP_RETURN && event.key != Key.SPACE) return false;
+	if (self.on_click) self.on_click(elem.ui);
+	if (self.on_press) self.on_press(elem);
+	return true;
 }

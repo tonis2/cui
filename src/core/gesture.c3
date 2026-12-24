@@ -190,6 +190,7 @@ fn bool Selection.has(&self, ulong id)
 *>
 fn void Selection.apply(&self, SelectMode mode, ulong[] ids)
 {
+	if (!self.ids.is_initialized()) self.ids.init(mem, 0);
 	if (mode == REPLACE) self.ids.clear();
 	foreach (id : ids)
 	{

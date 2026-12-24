@@ -16,6 +16,7 @@ excuse INVALID_COLOR;
  Callback invoked when a `ColorPicker` color changes or commits.
 *>
 alias OnColor = fn void(Ui* ui, Color color);
+alias OnColorElem = fn void(Element* elem, Color color);
 
 fn int hex_digit(char c) @local
 {
@@ -301,6 +302,8 @@ struct ColorPicker (Widget)
 	ColorPickerStyle style;
 	OnColor on_change;
 	OnColor on_commit;
+	OnColorElem on_change_elem;
+	OnColorElem on_commit_elem;
 
 	float hue;
 	float sat;
@@ -329,6 +332,18 @@ fn void ColorPicker.sync_hsv(&self)
 	self.synced = true;
 }
 
+fn void ColorPicker.fire_change(&self, Element* elem)
+{
+	if (self.on_change) self.on_change(elem.ui, self.value);
+	if (self.on_change_elem) self.on_change_elem(elem, self.value);
+}
+
+fn void ColorPicker.fire_commit(&self, Element* elem)
+{
+	if (self.on_commit) self.on_commit(elem.ui, self.value);
+	if (self.on_commit_elem) self.on_commit_elem(elem, self.value);
+}
+
 fn void ColorPicker.apply_hsv(&self, Element* elem, bool fire_change)
 {
 	if (self.hide_alpha) self.alpha = 1.0f;
@@ -338,7 +353,7 @@ fn void ColorPicker.apply_hsv(&self, Element* elem, bool fire_change)
 	self.synced_value = next;
 	self.synced = true;
 	elem.request_paint();
-	if (changed && fire_change && self.on_change) self.on_change(elem.ui, self.value);
+	if (changed && fire_change) self.fire_change(elem);
 }
 
 <*
@@ -478,8 +493,8 @@ fn void ColorPicker.commit_edit(&self, Element* elem)
 	elem.request_paint();
 	if (!color_equal(self.value, before))
 	{
-		if (self.on_change) self.on_change(elem.ui, self.value);
-		if (self.on_commit) self.on_commit(elem.ui, self.value);
+		self.fire_change(elem);
+		self.fire_commit(elem);
 	}
 }
 
@@ -687,9 +702,9 @@ fn bool ColorPicker.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 		case RELEASE:
 			if (event.button != MouseButton.LEFT || self.dragging == ColorDragPart.NONE) return false;
 			self.dragging = ColorDragPart.NONE;
-			if (!color_equal(self.value, self.drag_start_color) && self.on_commit)
+			if (!color_equal(self.value, self.drag_start_color))
 			{
-				self.on_commit(elem.ui, self.value);
+				self.fire_commit(elem);
 			}
 			return true;
 		default:
@@ -714,7 +729,7 @@ fn bool ColorPicker.on_key(&self, Element* elem, KeyEvent event) @dynamic
 			self.dragging = ColorDragPart.NONE;
 			bool changed = !color_equal(self.value, self.drag_start_color);
 			self.set_color(elem, self.drag_start_color);
-			if (changed && self.on_change) self.on_change(elem.ui, self.value);
+			if (changed) self.fire_change(elem);
 			return true;
 		}
 		if (!event.down) return false;
@@ -732,7 +747,7 @@ fn bool ColorPicker.on_key(&self, Element* elem, KeyEvent event) @dynamic
 					self.sat = math::clamp(self.sat - step, 0.0f, 1.0f);
 				}
 				self.apply_hsv(elem, true);
-				if (self.on_commit) self.on_commit(elem.ui, self.value);
+				self.fire_commit(elem);
 				return true;
 			case RIGHT_ARROW:
 				if (mods.shift)
@@ -744,7 +759,7 @@ fn bool ColorPicker.on_key(&self, Element* elem, KeyEvent event) @dynamic
 					self.sat = math::clamp(self.sat + step, 0.0f, 1.0f);
 				}
 				self.apply_hsv(elem, true);
-				if (self.on_commit) self.on_commit(elem.ui, self.value);
+				self.fire_commit(elem);
 				return true;
 			case UP_ARROW:
 				if (mods.shift && !self.hide_alpha)
@@ -756,7 +771,7 @@ fn bool ColorPicker.on_key(&self, Element* elem, KeyEvent event) @dynamic
 					self.val = math::clamp(self.val + step, 0.0f, 1.0f);
 				}
 				self.apply_hsv(elem, true);
-				if (self.on_commit) self.on_commit(elem.ui, self.value);
+				self.fire_commit(elem);
 				return true;
 			case DOWN_ARROW:
 				if (mods.shift && !self.hide_alpha)
@@ -768,7 +783,7 @@ fn bool ColorPicker.on_key(&self, Element* elem, KeyEvent event) @dynamic
 					self.val = math::clamp(self.val - step, 0.0f, 1.0f);
 				}
 				self.apply_hsv(elem, true);
-				if (self.on_commit) self.on_commit(elem.ui, self.value);
+				self.fire_commit(elem);
 				return true;
 			case RETURN:
 			case KP_RETURN:

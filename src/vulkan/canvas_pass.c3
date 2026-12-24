@@ -172,7 +172,7 @@ fn CanvasPass? new_canvas_pass(
 	// never empty; user images get their handles from load_image/load_pixels.
 	char[4] white_pixel = { 255, 255, 255, 255 };
 	vk::Image white_image;
-	pass.textures.load_rgba(white_pixel[..], 1, 1, allocator, queue, &white_image)!;
+	pass.textures.load_rgba(white_pixel[..], 1, 1, allocator, queue, &white_image, format: rgba_texture_format(color_format))!;
 	pass.texture_images.push(white_image);
 	pass.texture_sizes.push({ 1, 1 });
 
@@ -414,7 +414,7 @@ fn void? CanvasPass.record(&self, CommandBuffer command_buffer, Extent2D extent)
 fn cui::Texture? CanvasPass.load_image(&self, String path)
 {
 	vk::Image image;
-	self.textures.loadPath(path, self.allocator, self.queue, &image)!;
+	self.textures.loadPath(path, self.allocator, self.queue, &image, format: rgba_texture_format(self.color_format))!;
 	self.texture_images.push(image);
 	self.texture_sizes.push({ 0, 0 });
 	return (cui::Texture)self.textures.len();
@@ -434,7 +434,7 @@ fn cui::Texture? CanvasPass.load_image(&self, String path)
 fn cui::Texture? CanvasPass.load_pixels(&self, char[] rgba, uint width, uint height, bool linear = false)
 {
 	vk::Image image;
-	self.textures.load_rgba(rgba, width, height, self.allocator, self.queue, &image, linear)!;
+	self.textures.load_rgba(rgba, width, height, self.allocator, self.queue, &image, linear, format: rgba_texture_format(self.color_format))!;
 	self.texture_images.push(image);
 	self.texture_sizes.push({ width, height });
 	return (cui::Texture)self.textures.len();
@@ -471,7 +471,7 @@ fn void? CanvasPass.update_pixels(&self, cui::Texture texture, char[] rgba, uint
 	fresh.init(mem, 1);
 	defer fresh.free();
 	vk::Image image;
-	fresh.load_rgba(rgba, width, height, self.allocator, self.queue, &image, linear)!;
+	fresh.load_rgba(rgba, width, height, self.allocator, self.queue, &image, linear, format: rgba_texture_format(self.color_format))!;
 
 	self.textures[at].free(self.device);
 	self.texture_images[at].free(self.device);

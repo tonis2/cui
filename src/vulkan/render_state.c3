@@ -10,14 +10,40 @@ alias DescriptorImages = List{DescriptorImageInfo};
 excuse FILE_NOT_FOUND;
 
 <*
+ RGBA8 sampled texture format matching a render target's colour space.
+
+ When a host draws into an `_SRGB` attachment, hardware encodes fragment
+ outputs from linear to sRGB on write, so sRGB image pixels must be sampled
+ as `FORMAT_R8G8B8A8_SRGB` (linearized on sample) rather than
+ `FORMAT_R8G8B8A8_UNORM` (which double-encodes sRGB and washes out colours).
+
+ @param color_format : "Format of the colour attachment the pass draws into"
+ @return "Matching RGBA8 sampled texture format"
+*>
+fn vk::Format rgba_texture_format(vk::Format color_format)
+{
+	switch (color_format)
+	{
+		case FORMAT_R8G8B8A8_SRGB:
+		case FORMAT_B8G8R8A8_SRGB:
+		case FORMAT_A8B8G8R8_SRGB_PACK32:
+			return FORMAT_R8G8B8A8_SRGB;
+		default:
+			return FORMAT_R8G8B8A8_UNORM;
+	}
+}
+
+<*
  @param out_image : `Receives the created image, which the caller then owns: a DescriptorImageInfo carries only the sampler and the view, so nothing else can destroy it.`
+ @param format : `Sampled image format; pass FORMAT_R8G8B8A8_SRGB when rendering into an sRGB target`
 *>
 fn void? DescriptorImages.loadPath(
 	&self,
 	String path,
 	vk::MemoryAllocator* allocator,
 	vk::DeviceQueue queue,
-	vk::Image* out_image = null
+	vk::Image* out_image = null,
+	vk::Format format = FORMAT_R8G8B8A8_UNORM
 )
 {
 	image::Image img;
@@ -38,7 +64,7 @@ fn void? DescriptorImages.loadPath(
 
 	char[] rgba = img.to_rgba();
 	defer alloc::free(mem, rgba);
-	self.load_rgba(rgba, img.width, img.height, allocator, queue, out_image)!;
+	self.load_rgba(rgba, img.width, img.height, allocator, queue, out_image, format: format)!;
 }
 
 // The whole of a one-level colour image.
@@ -98,6 +124,7 @@ fn DescriptorImageInfo? texture_descriptor(vk::Image image, Format format, Filte
 
  @param out_image : `Receives the created image, which the caller then owns: a DescriptorImageInfo carries only the sampler and the view, so nothing else can destroy it.`
  @param linear : `Linear filtering, for a picture shown at whatever size fits; nearest suits pixel art and icons at their own size.`
+ @param format : `Sampled image format; pass FORMAT_R8G8B8A8_SRGB when rendering into an sRGB target`
 *>
 fn void? DescriptorImages.load_rgba(
 	&self,
@@ -107,12 +134,13 @@ fn void? DescriptorImages.load_rgba(
 	vk::MemoryAllocator* allocator,
 	vk::DeviceQueue queue,
 	vk::Image* out_image = null,
-	bool linear = false
+	bool linear = false,
+	vk::Format format = FORMAT_R8G8B8A8_UNORM
 )
 {
-	vk::Image image = new_texture_image(width, height, FORMAT_R8G8B8A8_UNORM, allocator)!;
+	vk::Image image = new_texture_image(width, height, format, allocator)!;
 	update_atlas_image(image, rgba, width, height, true, allocator, queue, 4)!;
-	self.push(texture_descriptor(image, FORMAT_R8G8B8A8_UNORM, linear ? FILTER_LINEAR : FILTER_NEAREST, allocator.device)!);
+	self.push(texture_descriptor(image, format, linear ? FILTER_LINEAR : FILTER_NEAREST, allocator.device)!);
 	if (out_image) *out_image = image;
 }
 

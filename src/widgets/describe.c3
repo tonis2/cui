@@ -165,3 +165,73 @@ fn void DragFloat.describe(&self, Element* elem, Description* out) @dynamic
 	out.text = self.label;
 	out.value = string::tformat("%.3f%s", self.value, self.disabled ? " disabled" : "");
 }
+
+fn void WatchLabel.describe(&self, Element* elem, Description* out) @dynamic => out.text = self.shown;
+
+fn void VecField.describe(&self, Element* elem, Description* out) @dynamic
+{
+	out.text = self.label;
+	switch (self.count())
+	{
+		case 2: out.value = string::tformat("(%.2f, %.2f)", self.value.x, self.value.y);
+		case 3: out.value = string::tformat("(%.2f, %.2f, %.2f)", self.value.x, self.value.y, self.value.z);
+		default: out.value = string::tformat("(%.2f, %.2f, %.2f, %.2f)", self.value.x, self.value.y, self.value.z, self.value.w);
+	}
+}
+
+fn void ColorPicker.describe(&self, Element* elem, Description* out) @dynamic
+{
+	char[16] buf;
+	String hex = format_hex_color(self.value, buf[..], !self.hide_alpha);
+	out.value = string::tformat("%s", hex);
+}
+
+fn void KeybindButton.describe(&self, Element* elem, Description* out) @dynamic
+{
+	char[64] buf;
+	String text = self.display_text(buf[..]);
+	out.text = string::tformat("%s", text);
+	if (self.listening) out.value = "listening";
+}
+
+fn void ToastStack.describe(&self, Element* elem, Description* out) @dynamic
+{
+	out.value = string::tformat("%d toast(s)", self.entries.len());
+}
+
+fn void RichText.describe(&self, Element* elem, Description* out) @dynamic
+{
+	if (self.typewriter)
+	{
+		out.value = string::tformat("%d/%d chars", self.visible_chars, self.total_chars());
+	}
+	else
+	{
+		out.value = string::tformat("%d span(s)", self.spans.len);
+	}
+}
+
+fn void VirtualList.describe(&self, Element* elem, Description* out) @dynamic
+{
+	if (self.has_selection && self.selected < self.item_count)
+	{
+		out.value = string::tformat("%d items (selected %d)", self.item_count, self.selected);
+	}
+	else
+	{
+		out.value = string::tformat("%d items", self.item_count);
+	}
+}
+
+fn void Table.describe(&self, Element* elem, Description* out) @dynamic
+{
+	out.value = string::tformat("%d rows x %d cols", self.row_count, self.columns.len);
+	TableStyle s = self.style.resolved_for(elem);
+	float hx = -self.scroll_offset_x;
+	for (usz c = 0; c < self.columns.len; c++)
+	{
+		float cw = self.column_width(c);
+		out.part(self.columns[c].title, { hx, 0.0f }, { cw, s.header_height });
+		hx += cw;
+	}
+}

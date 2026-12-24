@@ -78,6 +78,11 @@ fn DragFloatStyle DragFloatStyle.resolved_for(self, Element* elem)
 }
 
 <*
+ Element-aware slider callback used by composite inspector controls such as `VecField`.
+*>
+alias OnSlideElem = fn void(Element* elem, float value);
+
+<*
  Scrubbable floating-point inspector input with click-to-type editing.
 *>
 struct DragFloat (Widget)
@@ -96,6 +101,8 @@ struct DragFloat (Widget)
 	DragFloatStyle style;
 	OnSlide on_change; // fired during scrub drags and edit commits
 	OnSlide on_commit; // fired once on drag release or edit commit if value changed
+	OnSlideElem on_change_elem; // element-aware twin of on_change
+	OnSlideElem on_commit_elem; // element-aware twin of on_commit
 
 	DragTracker drag;
 	float drag_start_value;
@@ -215,7 +222,9 @@ fn void DragFloat.commit_edit(&self, Element* elem)
 	if (self.value != before)
 	{
 		if (self.on_change) self.on_change(elem.ui, self.value);
+		if (self.on_change_elem) self.on_change_elem(elem, self.value);
 		if (self.on_commit) self.on_commit(elem.ui, self.value);
+		if (self.on_commit_elem) self.on_commit_elem(elem, self.value);
 	}
 }
 
@@ -421,6 +430,7 @@ fn bool DragFloat.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 				self.value = next;
 				elem.request_paint();
 				if (self.on_change) self.on_change(elem.ui, self.value);
+				if (self.on_change_elem) self.on_change_elem(elem, self.value);
 			}
 			return true;
 		case RELEASE:
@@ -433,9 +443,10 @@ fn bool DragFloat.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 			}
 			else if (end == DragState.DRAGGING)
 			{
-				if (self.value != self.drag_start_value && self.on_commit)
+				if (self.value != self.drag_start_value)
 				{
-					self.on_commit(elem.ui, self.value);
+					if (self.on_commit) self.on_commit(elem.ui, self.value);
+					if (self.on_commit_elem) self.on_commit_elem(elem, self.value);
 				}
 				elem.set_cursor(self.hovered ? Cursor.RESIZE_H : Cursor.DEFAULT);
 				elem.request_paint();
@@ -464,7 +475,11 @@ fn bool DragFloat.on_key(&self, Element* elem, KeyEvent event) @dynamic
 			self.value = self.drag_start_value;
 			elem.set_cursor(self.hovered ? Cursor.RESIZE_H : Cursor.DEFAULT);
 			elem.request_paint();
-			if (changed && self.on_change) self.on_change(elem.ui, self.value);
+			if (changed)
+			{
+				if (self.on_change) self.on_change(elem.ui, self.value);
+				if (self.on_change_elem) self.on_change_elem(elem, self.value);
+			}
 			return true;
 		}
 		if (event.down && (event.key == Key.RETURN || event.key == Key.KP_RETURN))
@@ -483,7 +498,9 @@ fn bool DragFloat.on_key(&self, Element* elem, KeyEvent event) @dynamic
 				self.value = next;
 				elem.request_paint();
 				if (self.on_change) self.on_change(elem.ui, next);
+				if (self.on_change_elem) self.on_change_elem(elem, next);
 				if (self.on_commit) self.on_commit(elem.ui, next);
+				if (self.on_commit_elem) self.on_commit_elem(elem, next);
 			}
 			return true;
 		}

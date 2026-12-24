@@ -1768,6 +1768,120 @@ fn void LiveLabel.unmount(&self, Element* elem) @dynamic
 // ---------------------------------------------------------------------------
 
 <*
+ Reactive label whose `text_of` callback runs during `layout` (inside
+ `Ui.@watching`), so calling `elem.watch(T)` inside `text_of` invalidates the
+ label automatically on `ui.invalidate(T)` with zero per-frame polling.
+
+ `text_of` returns a heap-allocated `String` (`mem`) that `WatchLabel` owns;
+ an empty literal `""` is never freed.
+*>
+struct WatchLabel (Widget)
+{
+	LiveTextFn text_of;
+	FontId font;
+	float size; // em size in px; 0 uses Theme.text_size or cui::DEFAULT_TEXT_SIZE
+	Color color; // zero falls back to Theme.text when provided
+	TextOverflow overflow;
+	float outline_width;
+	Color outline_color;
+	Vec2 shadow_offset;
+	Color shadow_color;
+	String shown; // owned; freed on replace and unmount when len > 0
+}
+
+fn void WatchLabel.mount(&self, Element* elem) @dynamic
+{
+	elem.ignores_pointer = true;
+}
+
+<*
+ Evaluates `text_of` under the layout watch scope, frees any previous string if
+ changed, schedules a repaint even when width is unchanged, and returns the
+ measured text box.
+
+ @param elem : `The element this widget is attached to.`
+ @param constraints : `The size range offered by the parent.`
+ @return `The measured text size, clamped to constraints.`
+*>
+fn Vec2 WatchLabel.layout(&self, Element* elem, Constraints constraints) @dynamic
+{
+	if (self.text_of)
+	{
+		String next = self.text_of(elem);
+		if (next != self.shown)
+		{
+			if (self.shown.len > 0) self.shown.free(mem);
+			self.shown = next;
+			elem.request_paint();
+		}
+		else if (next.len > 0)
+		{
+			next.free(mem);
+		}
+	}
+
+	FontId font = self.font;
+	float text_size = self.size;
+	if (font == 0 || text_size == 0.0f)
+	{
+		if (try theme = theme_of(elem))
+		{
+			if (font == 0) font = theme.font;
+			if (text_size == 0.0f) text_size = theme.base_text_size();
+		}
+	}
+	return constraints.constrain(
+		elem.ui.text.measure_box(font, self.shown, text_size, constraints.max.x, self.overflow)
+	);
+}
+
+<*
+ Paints the cached string with optional theme fallback, outline, and shadow.
+
+ @param elem : `The element this widget is attached to.`
+ @param painter : `The painter collecting this element's drawings.`
+*>
+fn void WatchLabel.paint(&self, Element* elem, Painter* painter) @dynamic
+{
+	if (elem.size.x <= 0.0f || elem.size.y <= 0.0f) return;
+	FontId font = self.font;
+	float text_size = self.size;
+	Color color = self.color;
+	if (font == 0 || text_size == 0.0f || ((Vec4)color).w == 0.0f)
+	{
+		if (try theme = theme_of(elem))
+		{
+			if (font == 0) font = theme.font;
+			if (text_size == 0.0f) text_size = theme.base_text_size();
+			if (((Vec4)color).w == 0.0f) color = theme.text;
+		}
+	}
+	painter.text_box(
+		{ 0, 0 },
+		self.shown,
+		{
+			.font = font,
+			.size = text_size,
+			.color = color,
+			.outline_width = self.outline_width,
+			.outline_color = self.outline_color,
+			.shadow_offset = self.shadow_offset,
+			.shadow_color = self.shadow_color,
+		},
+		elem.size.x,
+		self.overflow
+	);
+}
+
+fn void WatchLabel.unmount(&self, Element* elem) @dynamic
+{
+	if (self.shown.len > 0) self.shown.free(mem);
+	self.shown = { };
+}
+
+// ---------------------------------------------------------------------------
+
+<*
  Spring-animated single-child wrapper driving `set_transform` (and optionally
  `set_opacity`) while waking `ON_DEMAND` loops only until settled.
 *>

@@ -524,3 +524,148 @@ fn DragFloatStyle Theme.drag_float_style(self)
 		.caret_width = 1.0,
 	};
 }
+
+fn KeybindButtonStyle Theme.keybind_button_style(self)
+{
+	float r = self.base_radius() > 4.0f ? 4.0f : self.base_radius();
+	Color listening_bg = self.accent;
+	listening_bg.w = 0.22f;
+	return {
+		.background = self.control,
+		.hover = self.hover,
+		.listening_bg = listening_bg,
+		.border = self.border,
+		.listening_border = self.accent,
+		.text = self.text,
+		.listening_text = self.accent,
+		.empty_text = self.muted,
+		.border_radius = { r, r, r, r },
+		.border_width = 1.0,
+		.font = self.font,
+		.text_size = self.base_text_size(),
+		.height = 26.0,
+		.pad_x = 12.0,
+		.min_width = 96.0,
+	};
+}
+
+fn ColorPickerStyle Theme.color_picker_style(self)
+{
+	Color sel = self.accent;
+	sel.w = 0.35f;
+	return {
+		.background = self.panel,
+		.border = self.border,
+		.border_focused = self.accent,
+		.input_bg = self.surface,
+		.text = self.text,
+		.selection = sel,
+		.caret = self.text,
+		.checker_a = self.control,
+		.checker_b = self.hover,
+		.font = self.font,
+		.text_size = self.base_text_size(),
+		.sv_height = 140.0,
+		.bar_height = 16.0,
+		.input_height = 24.0,
+		.gap = 8.0,
+		.pad = 10.0,
+		.width = 220.0,
+		.border_radius = self.radii(),
+		.border_width = 1.0,
+	};
+}
+
+fn ToastStyle Theme.toast_style(self)
+{
+	Color bg = self.panel;
+	bg.w = 0.96f;
+	return {
+		.background = bg,
+		.border = self.border,
+		.text = self.text,
+		.muted = self.muted,
+		.info = self.accent,
+		.success = self.success,
+		.warning = self.accent_hover,
+		.error = self.danger,
+		.shadow = self.shadow,
+		.shadow_blur = 10.0,
+		.border_radius = self.radii(),
+		.font = self.font,
+		.title_size = self.base_text_size(),
+		.message_size = self.base_text_size() - 1.0f,
+		.width = 300.0,
+		.pad_x = 12.0,
+		.pad_y = 9.0,
+		.gap = 8.0,
+		.accent_width = 4.0,
+		.default_duration = 4.0,
+	};
+}
+
+fn VirtualListStyle Theme.virtual_list_style(self)
+{
+	float r = self.base_radius() > 4.0f ? 4.0f : self.base_radius();
+	Color sel = self.accent;
+	sel.w = 0.28f;
+	Color alt = self.text;
+	alt.w = 0.025f;
+	Color thumb = self.text;
+	thumb.w = 0.32f;
+	Color thumb_hover = self.text;
+	thumb_hover.w = 0.55f;
+	return {
+		.background = self.surface,
+		.border = self.border,
+		.row_hover = self.hover,
+		.row_selected = sel,
+		.row_alt = alt,
+		.thumb = thumb,
+		.thumb_hover = thumb_hover,
+		.row_height = 24.0,
+		.scrollbar_width = 8.0,
+		.border_width = 1.0,
+		.border_radius = { r, r, r, r },
+	};
+}
+
+fn TableStyle Theme.table_style(self)
+{
+	float r = self.base_radius() > 4.0f ? 4.0f : self.base_radius();
+	Color sel = self.accent;
+	sel.w = 0.28f;
+	Color odd = self.text;
+	odd.w = 0.025f;
+	Color grid = self.text;
+	grid.w = 0.06f;
+	Color thumb = self.text;
+	thumb.w = 0.32f;
+	Color thumb_hover = self.text;
+	thumb_hover.w = 0.55f;
+	return {
+		.background = self.surface,
+		.header_bg = self.control,
+		.header_hover = self.hover,
+		.header_text = self.text,
+		.border = self.border,
+		.grid_line = grid,
+		.row_even = { 0.0, 0.0, 0.0, 0.0 },
+		.row_odd = odd,
+		.row_hover = self.hover,
+		.row_selected = sel,
+		.text = self.text,
+		.selected_text = self.text,
+		.sort_mark = self.accent,
+		.thumb = thumb,
+		.thumb_hover = thumb_hover,
+		.font = self.font,
+		.text_size = self.base_text_size(),
+		.header_height = 28.0,
+		.row_height = 24.0,
+		.pad_x = 8.0,
+		.scrollbar_width = 8.0,
+		.border_width = 1.0,
+		.border_radius = { r, r, r, r },
+	};
+}

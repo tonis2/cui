@@ -1,42 +1,49 @@
 # CUI
 
-GPU-rendered retained-mode UI library for C3.
+GPU-rendered retained-mode UI library for C3, built for desktop apps and game UIs.
 
-Every drawing is an SDF primitive — rounded rects, circles, ellipses, lines,
-arcs, shadows, all antialiased — and the entire canvas renders in a **single
-instanced draw call**.
+Every drawing is an SDF primitive — rounded rects, gradients, ellipses, lines,
+arcs, shadows, textured quads, SVG icons, and SDF glyphs — and the entire canvas
+renders in a **single instanced draw call**.
 
-- **Declarative trees** — scoped builder macros where the nesting of the code is
-  the nesting of the tree.
-- **Composite widgets** — a widget can `build()` a subtree of other widgets
-  instead of painting.
-- **Clipping and scrolling** — resolved per fragment in the shader, so rounded
-  clips antialias and nested clips intersect without breaking the single draw.
-- **Input** — hit testing with bubbling, pointer capture for drags, keyboard
-  focus, hover, cursor shapes, modifier flags and click counts on every mouse
-  event.
-- **Transforms** — `set_transform` and `set_content_transform` move a subtree
-  with one matrix write, and everything sees through them: hit tests, event
-  positions, clips and antialiasing. A text field inside a zoomed canvas is
-  typed into where it is drawn.
-- **Canvas building blocks** — `Painter.bezier`/`polyline` (dashed or solid),
-  `DragTracker` (click versus drag, Esc), `Selection` with replace/add/toggle,
-  `View2D` pan-and-zoom arithmetic, a searchable
-  `ContextMenu` at the pointer, and `NodeGraph` — a node editor whose cards hold
-  ordinary widgets. `c3c run nodes` is the worked example.
-- **Media** — `elem.media()` tells any widget how big the screen it is on is,
-  where that screen sits and at what pixel density, so it can size itself
-  against the display and not just against its parent. A split pane publishes
-  itself as the screen for the view inside it.
-- **Idle-sleep loop** — an `ON_DEMAND` mode that parks the thread at ~0% CPU
-  until the user does something, while animations keep it awake on their own.
+- **Declarative trees & flex** — `@canvas` / `@tree` / `@node` builder macros,
+  `Row`/`Column` with 2-pass `Expanded`/`Spacer` flex, `SplitPane`, `Tabs`,
+  `OverlayStack`, `Scroll` (2D + draggable thumbs), and `AreaHost` dock panes.
+- **Composite & reactive widgets** — widgets can `build()` subtrees, `watch()`
+  provided state (including `Theme` and `WorldCamera`), and re-run only when
+  invalidated.
+- **Rich single-draw rendering** — linear/radial gradients, 9-slice panels,
+  texture tinting & UV sub-rects, SDF text outline/drop shadow, font fallback
+  chains, per-fragment rounded clipping, and embedded SVG icons.
+- **Complete input stack** — hit testing with bubbling, pointer capture,
+  `Tab`/spatial/gamepad `NavAction` focus traversal & `focus_trap`,
+  global/scoped `Shortcut` bindings, drag-and-drop with floating ghost, and
+  cursor shapes.
+- **Transforms & motion** — `set_transform` / `set_content_transform` move a
+  subtree with one matrix write (hit tests, clips, and AA follow), plus
+  `Spring`, `Tween`, `Animated`, and `LoopMode.ON_DEMAND` idle sleep.
+- **Desktop & game UI widgets** — `DragFloat`, `VecField`, `ColorPicker`,
+  `KeybindButton`, `ProgressBar`/`RadialGauge`, `RichText` (with typewriter
+  reveal), `WorldAnchor` (3D-to-2D pinning), `ToastStack`, `VirtualList`,
+  `Table`, `WatchLabel`, `Tree`, `TextField`, `MenuBar`, `ContextMenu`,
+  `Dialog`, `CurvePlot`, `FileBrowser`, and `NodeGraph`.
+
+## Documentation
+
+- **[docs/guide.md](docs/guide.md)** — Mental model, ownership & lifetime rules,
+  layout/flex, theming, input/focus/shortcuts/DnD, custom widgets, testing, and
+  best practices (human + AI agent reference).
+- **[docs/api.md](docs/api.md)** — Concise API reference across `cui`,
+  `cui::widgets`, `cui::icons`, `cui::camera`, and `cui::vulkan`.
+- **[docs/embedding.md](docs/embedding.md)** — Embedding CUI in Vulkan engines
+  and 3D games (e.g. `three.c3`) using `Renderer.scene` or `CanvasPass`.
 
 ## Install
 
 CUI is its own sources and nothing else. It **vendors no dependencies**: the
 windowing, image, font and Vulkan libraries are separate projects, and you
-install them yourself next to `cui.c3l`. That is what keeps an engine that
-already uses `c3w` or `image` from compiling a second, colliding copy of them.
+install them yourself next to `cui.c3l`. That keeps an engine that already uses
+`c3w` or `image` from compiling a second, colliding copy of them.
 
 Run this in **your own project**, not in a clone of cui:
 
@@ -47,14 +54,12 @@ mkdir -p lib
 curl -fsSL -o lib/cui.c3l \
   https://github.com/tonis2/cui/releases/latest/download/cui.c3l
 
-
-# vk is the exception, and the only one that has to come from a release: the
-# artifact carries the prebuilt macOS loader + driver dylibs, which are not in
-# the repo. It dlopens them relative to its own sources at runtime.
+# vk carries prebuilt macOS loader + driver dylibs, so download it from releases.
 curl -fsSL -o lib/vulkan.c3l \
   https://github.com/tonis2/Vulkan.c3/releases/download/latest/vulkan.c3l
 ```
 
+Add `cui` and its peer dependencies in `project.json`:
 
 ```json
 {
@@ -66,119 +71,103 @@ curl -fsSL -o lib/vulkan.c3l \
 }
 ```
 
-## Example
-
-`@canvas(ui)` opens a build scope and installs the body's top-level node as the
-UI root; inside it `@tree` adds a container (its body fills in the children) and
-`@node` adds a leaf. Plain statements — loops, locals — mix freely into the
-bodies, because a body is just code:
+## Quick Start
 
 ```c3
-@canvas(ui)
-{
-    @tree((Column){ .gap = 8.0 })
-    {
-        @node((Rectangle){ .size = {100, 40}, .style = { .color = cui::WHITE } });
-        for (int i = 0; i < 4; i++) @node((Rectangle){ .size = {100, 40} });
+import cui;
+import cui::widgets;
+import cui::vulkan;
 
-        @node((Button){ .size = {130, 40}, .on_click = &reset_clicked });
-    };
-};
-```
-
-A widget is passed as a **value** (a struct literal, as above — the element
-heap-copies and owns it) or as a **pointer** (borrowed; the app owns the struct
-and can mutate it between frames).
-
-Callbacks receive the `Ui` the widget lives in, so they can reach the rest of
-the tree without threading any app context through:
-
-```c3
 fn void reset_clicked(Ui* ui)
 {
-    ui.@modify(Dial; d) { d.value = 0; };            // resolve, mutate, repaint
+	ui.@modify_id("progress", ProgressBar; bar) { bar.value = 0.0f; };
 }
 
-fn void recolor_card(Ui* ui)
+fn void main()
 {
-    ui.@modify_id("teal", Rectangle; card)
-    {
-        card.style.color = (Color) { 0.55, 0.30, 0.50, 1.0 };
-    };
+	Vec2 window_size = { 800, 500 };
+	Renderer renderer = vulkan::new(window_size: window_size, loop_mode: LoopMode.ON_DEMAND)!!;
+	defer catch renderer.free();
+
+	Ui* ui = cui::new_ui(window_size);
+	defer ui.free();
+	ui.load_font("DejaVuSans.ttf")!!;
+
+	Theme theme = widgets::DARK_THEME;
+	ui.provide(&theme);
+
+	@canvas(ui)
+	{
+		@tree((Padding) { .insets = widgets::insets_all(16) })
+		{
+			@tree((Column) { .gap = 10, .size = { 320, 0 } })
+			{
+				@node((Label) { .text = "Hello, CUI", .size = 20 });
+				@node((ProgressBar) { .value = 0.65f, .label = "65%" }).with_id("progress");
+				@node((Button) { .label = "Reset", .on_click = &reset_clicked });
+			};
+		};
+	};
+
+	while (renderer.frame(ui)!!)
+	{
+		// per-frame app or game logic
+	}
 }
 ```
 
-Then run a frame loop. `Renderer.frame(ui)` polls input, dispatches it to
-widgets, flushes, renders and presents, returning `false` when the user quits:
-
-```c3
-while (renderer.frame(ui)!!)
-{
-    // per-frame app or game logic — read ui.input, mutate widgets
-}
-```
+- Pass a widget by **value** (struct literal) and the element heap-copies and
+  owns it; pass a **pointer** to keep ownership in app state.
+- Strings and slices given to widgets are **borrowed** (exceptions are noted in
+  [docs/guide.md](docs/guide.md#3-ownership--memory-rules)).
+- Callbacks receive `Ui*` so they can query or mutate any element with
+  `ui.@modify`, `ui.@modify_id`, `ui.find_id`, or `ui.invalidate(MyState)`.
 
 ## Modules
 
 | Module | What it is |
 | --- | --- |
-| `cui` | The core: element tree, the `Widget` interface, the `Canvas` output, and the GPU binding contract. No Vulkan or windowing dependency. |
-| `cui::widgets` | Built-ins: `Rectangle`, `Column`, `Row`, `Stack`, `Card`, `Padding`, `Clip`, `Scroll`, `Button`, `IconButton`, the form widgets, menus and dialogs, and the canvas widgets `ContextMenu` and `NodeGraph` (with `NodeCard` and `PortRow`). Apps use these or implement `Widget` themselves. |
-| `cui::camera` | Projection/view helpers producing the matrices the shader expects. Pure math. |
-| `cui::vulkan` | Two things. `CanvasPass` draws a `Canvas` into a command buffer you supply — no window, no swapchain, no frame loop — and is what an engine with its own Vulkan device uses. `Renderer` is a standalone host built on it (window, swapchain, input, frame loop) and is what the examples use. See [docs/embedding.md](docs/embedding.md). |
-
-The source is grouped the same way, one directory per layer:
+| `cui` | Core retained tree, `Widget` interface, `Painter`, `TextSystem`, input, focus/nav, shortcuts, drag-and-drop, motion, gestures, headless driving, and GPU contract. No Vulkan or windowing dependency. |
+| `cui::widgets` | Built-in layout, form, inspector, overlay, text, world-anchor, virtualized data, menu, dialog, docking, and node-graph widgets plus `Theme`. |
+| `cui::icons` | Embedded SVG icon constants (`CHECK`, `CHEVRON_*`, `CLOSE`, `TREE_*`). |
+| `cui::camera` | Pure-math projection/view helpers producing the matrices the shader expects. |
+| `cui::vulkan` | `CanvasPass` (draws a `Canvas` into your command buffer) and `Renderer` (standalone window + swapchain + input host). See [docs/embedding.md](docs/embedding.md). |
 
 ```
-src/core/      the element tree and the frame — ui.c3, input.c3, media.c3,
-               transform.c3, path.c3 (beziers), gesture.c3 (drags, selection, views)
-src/render/    what a frame turns into — canvas.c3 (the drawing list), text.c3
-               (fonts and the glyph atlas), camera.c3, shader.c3 (GPU contract)
-src/widgets/   the built-ins — basic.c3, menu.c3, dialog.c3, area.c3, icon.c3,
-               context_menu.c3, node_graph.c3
-src/vulkan/    the reference backend
-src/shaders/   the shady source and the compiled SPIR-V
+src/core/      ui.c3, input.c3, shortcut.c3, dnd.c3, motion.c3, media.c3,
+               transform.c3, clipboard.c3, path.c3, gesture.c3, drive.c3
+src/render/    canvas.c3, text.c3, icon.c3, svg.c3, builtin_icons.c3,
+               camera.c3, shader.c3
+src/widgets/   basic.c3, theme.c3, describe.c3, tabs.c3, split_pane.c3,
+               progress_bar.c3, drag_float.c3, vec_field.c3, color_picker.c3,
+               keybind_button.c3, overlay.c3, rich_text.c3, world_anchor.c3,
+               virtual_list.c3, table.c3, slider.c3, text_field.c3,
+               segmented.c3, disclosure.c3, icon.c3, icon_strip.c3, steps.c3,
+               grid.c3, wrap.c3, tree.c3, file_browser.c3, curve_plot.c3,
+               menu.c3, context_menu.c3, tooltip.c3, dialog.c3, question.c3,
+               confirm_dialog.c3, choice_dialog.c3, area.c3, node_graph.c3
+src/vulkan/    canvas_pass.c3, renderer.c3, render_state.c3, vendored.c3
+src/shaders/   shader.shady and compiled shader.spv
 ```
-
-Nothing below `src/core` and `src/render` is required to use cui: an app can
-implement `Widget` without `src/widgets`, and an engine with its own device
-draws a `Canvas` without `src/vulkan`.
 
 ## Working on cui itself
 
-window, image and font live in `lib/` as zipped snapshots (`lib/*.c3l`)
-**for building cui itself**, so a plain clone builds the examples. So does
-shady, which only the shader build uses. They are not
-part of the library: a release ships `manifest.json` and `src/` only, and
-`project.json` (which points at `lib/`) is left out of it. An app that uses cui
-brings its own copies of them, which is the version that counts. To move a
-snapshot to a newer version, zip it from a checkout of that library:
+`window`, `image`, `font`, and `shady` live in `lib/` as `.c3l` snapshots for
+building CUI's own examples and tests (they are excluded from releases). `vk`
+is downloaded into `lib/vulkan.c3l` using the command under [Install](#install).
 
 ```sh
-git -C path/to/Window.c3 archive --format=zip -o $PWD/lib/window.c3l HEAD
-git -C path/to/shady.c3 archive --format=zip -o $PWD/lib/shady.c3l HEAD
+c3c run ui                                      # transformed textured cards
+c3c run layout                                  # Column/Row/Padding + custom Dial
+c3c run composite                               # composite widgets
+c3c run scroll                                  # clipping and scrolling
+c3c run text                                    # SDF text rendering
+c3c run nodes                                   # node graph editor
+c3c test unittest --test-noleak --test-quiet    # fast headless unit tests
+c3c test unittest --test-quiet                  # full suite with leak checks
 ```
 
-`vk` is not in `lib/`, so download it exactly like a consumer does:
-
-```sh
-curl -fsSL -o lib/vulkan.c3l \
-  https://github.com/tonis2/Vulkan.c3/releases/download/latest/vulkan.c3l
-```
-
-The sources in `test/` double as the worked examples for each feature:
-
-```sh
-c3c run ui         # textured cards animated through the transform palette
-c3c run layout     # Column / Row / Padding, plus a custom Dial widget
-c3c run composite  # a widget composed from other widgets
-c3c run scroll     # clipping, a scrolling card list, nested clips
-c3c run text       # text rendering
-c3c test unittest  # headless unit tests — no GPU or window needed
-```
-
-The shader is written in [shady](https://github.com/tonis2/shady.c3), a
-C3-shaped shader language compiled in-process, so no external toolchain is
-needed. A prebuilt `shader.spv` is checked in; after editing
-`src/shaders/shader.shady`, rebuild it with `c3c run shaders`
-(`tools/compile_shaders.c3`) and commit both files.
+The shader is written in [shady](https://github.com/tonis2/shady.c3) and
+compiled in-process with `c3c run shaders` (`tools/compile_shaders.c3`), which
+updates `src/shaders/shader.spv`. Commit both files after editing
+`src/shaders/shader.shady`.

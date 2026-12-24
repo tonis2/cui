@@ -195,6 +195,9 @@ struct Tree (Widget)
 	OnRowToggle on_row_toggle;
 	// A left-click with the modifier keys, in place of `on_select` when set.
 	OnRowMods on_pick;
+	// A left double-click on a row label (never on a disclosure mark or toggle).
+	// Unset, a second click falls through to `on_pick` / `on_select` as before.
+	OnIndex on_double_click;
 	// Paints row and toggle icons. Unset, the `icons` table paints them, and with
 	// neither there is no icon slot.
 	TreePaintIcon paint_icon;
@@ -539,6 +542,11 @@ fn bool Tree.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 			// set it again anyway, and setting it twice costs nothing.
 			self.selected = (usz)row;
 			elem.request_paint();
+			if (event.clicks >= 2 && self.on_double_click)
+			{
+				self.on_double_click(elem.ui, (usz)row);
+				return true;
+			}
 			if (self.on_pick)
 			{
 				self.on_pick(elem.ui, (usz)row, event.mods);

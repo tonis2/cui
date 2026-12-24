@@ -14,13 +14,22 @@ const float PAD    = widgets::DEFAULT_TREE_STYLE.padding;
 
 // What the callbacks report, since a bare OnIndex carries no context back.
 int selected_row @local = -1;
+int select_count @local = 0;
 int toggled_row @local  = -1;
 int context_row @local  = -1;
+int dbl_click_row @local = -1;
+int dbl_click_count @local = 0;
 Vec2 context_at @local;
 
 fn void note_select(Ui* ui, usz row) @local
 {
 	selected_row = (int)row;
+	select_count++;
+}
+fn void note_double_click(Ui* ui, usz row) @local
+{
+	dbl_click_row = (int)row;
+	dbl_click_count++;
 }
 fn void note_toggle(Ui* ui, usz row) @local
 {
@@ -43,14 +52,18 @@ TreeRow[4] rows @local = {
 fn Element* tree_of(Ui* ui) @local
 {
 	selected_row = -1;
+	select_count = 0;
 	toggled_row = -1;
 	context_row = -1;
+	dbl_click_row = -1;
+	dbl_click_count = 0;
 
 	Element* tree = ui.@node(
 		(Tree) {
 			.rows = rows[..],
 			.selected = rows.len, // past the end: nothing selected
 			.on_select = &note_select,
+			.on_double_click = &note_double_click,
 			.on_toggle = &note_toggle,
 			.on_context = &note_context,
 		}
@@ -493,4 +506,38 @@ fn void a_long_tree_paints_only_the_rows_in_view() @test
 	test::@check(band.x > 0.0f, "the band did not follow the scroll: %.1f", band.x);
 	span = widget.rows_in(style, band);
 	test::@check(span.first > 0 && span.last - span.first < 10, "after scrolling the span was %d..%d", (int)span.first, (int)span.last);
+}
+
+fn void double_clicking_a_row_fires_on_double_click_not_on_mark() @test
+{
+	Ui* ui = cui::new_ui(cui_tests::WINDOW);
+	defer ui.free();
+
+	(void)tree_of(ui);
+
+	Vec2 label_pos = on_label(2);
+	ui.process_input({ .mouse = label_pos, .buttons = { true, false, false } }, 0.05f);
+	ui.process_input({ .mouse = label_pos, .buttons = { false, false, false } }, 0.05f);
+	ui.flush();
+	test::eq(selected_row, 2);
+	test::eq(select_count, 1);
+	test::eq(dbl_click_count, 0);
+
+	ui.process_input({ .mouse = label_pos, .buttons = { true, false, false } }, 0.05f);
+	ui.process_input({ .mouse = label_pos, .buttons = { false, false, false } }, 0.05f);
+	ui.flush();
+	test::eq(dbl_click_row, 2);
+	test::eq(dbl_click_count, 1);
+	test::eq(select_count, 1);
+
+	// Double-clicking a disclosure mark toggles instead of firing on_double_click.
+	float mark_x = PAD + INDENT * 0.5f;
+	Vec2 mark_pos = { mark_x, ROW_H * 1.5f };
+	ui.process_input({ .mouse = mark_pos, .buttons = { true, false, false } }, 0.05f);
+	ui.process_input({ .mouse = mark_pos, .buttons = { false, false, false } }, 0.05f);
+	ui.process_input({ .mouse = mark_pos, .buttons = { true, false, false } }, 0.05f);
+	ui.process_input({ .mouse = mark_pos, .buttons = { false, false, false } }, 0.05f);
+	ui.flush();
+	test::eq(toggled_row, 1);
+	test::eq(dbl_click_count, 1);
 }

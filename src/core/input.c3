@@ -372,13 +372,15 @@ fn void Ui.process_input(&self, InputFrame frame, float dt)
 	}
 
 	// Hover: the deepest element under the mouse; enter/leave on change.
+	// Keep self.hovered updated even on disabled elements so enclosing tooltips
+	// still work, while suppressing hover callbacks on disabled controls.
 	Element* hit = self.hit_test(input.mouse);
 	if (hit != self.hovered)
 	{
 		Element* old = self.hovered;
 		self.hovered = hit;
-		if (old && &old.widget.on_hover) old.widget.on_hover(old, false);
-		if (hit && &hit.widget.on_hover) hit.widget.on_hover(hit, true);
+		if (old && !old.is_disabled() && &old.widget.on_hover) old.widget.on_hover(old, false);
+		if (hit && !hit.is_disabled() && &hit.widget.on_hover) hit.widget.on_hover(hit, true);
 	}
 
 	// While a press is being held by a consumer, everything routes to it —
@@ -476,12 +478,15 @@ fn void Ui.process_input(&self, InputFrame frame, float dt)
 	// tree is not rebuilt until the flush, so `hovered` is still a live element
 	// here even when a handler has just condemned it.
 	self.cursor = Cursor.ARROW;
-	for (Element* e = self.hovered; e != null; e = e.parent)
+	if (self.hovered != null && !self.hovered.is_disabled())
 	{
-		if (e.cursor != Cursor.DEFAULT)
+		for (Element* e = self.hovered; e != null; e = e.parent)
 		{
-			self.cursor = e.cursor;
-			break;
+			if (e.cursor != Cursor.DEFAULT)
+			{
+				self.cursor = e.cursor;
+				break;
+			}
 		}
 	}
 }
@@ -497,8 +502,13 @@ fn void Ui.process_input(&self, InputFrame frame, float dt)
 *>
 fn Element* Ui.dispatch_mouse(&self, Element* element, MouseEvent event)
 {
+	bool started_disabled = element != null && element.is_disabled();
 	for (Element* e = element; e != null; e = e.parent)
 	{
+		if (e.is_disabled()) continue;
+		// Block presses/releases/moves from leaking through a disabled control
+		// to non-disabled ancestors, while letting wheel scroll reach Scroll.
+		if (started_disabled && event.kind != MouseEventKind.SCROLL) return null;
 		if (&e.widget.on_mouse)
 		{
 			event.pos = e.to_local(event.absolute);
@@ -519,6 +529,7 @@ fn bool Ui.dispatch_key(&self, KeyEvent event)
 {
 	for (Element* e = self.focused; e != null; e = e.parent)
 	{
+		if (e.is_disabled()) continue;
 		if (&e.widget.on_key)
 		{
 			if (e.widget.on_key(e, event)) return true;
@@ -621,6 +632,11 @@ fn Element* Ui.hit_test_element(&self, Element* element, Vec2 point)
 *>
 fn void Ui.update_focus(&self, Element* hit)
 {
+	if (hit != null && hit.is_disabled())
+	{
+		self.focused = null;
+		return;
+	}
 	for (Element* e = hit; e != null; e = e.parent)
 	{
 		if (&e.widget.on_key)

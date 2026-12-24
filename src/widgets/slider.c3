@@ -91,6 +91,19 @@ fn SliderStyle SliderStyle.resolved(self)
 	return self.height > 0 ? self : DEFAULT_SLIDER_STYLE;
 }
 
+<*
+ Returns this style when `height > 0`, otherwise the watched `Theme` style or
+ `DEFAULT_SLIDER_STYLE`.
+
+ @param elem : `The element querying the style.`
+*>
+fn SliderStyle SliderStyle.resolved_for(self, Element* elem)
+{
+	if (self.height > 0) return self;
+	if (try theme = theme_of(elem)) return theme.slider_style();
+	return DEFAULT_SLIDER_STYLE;
+}
+
 // The longest readout this will format: a number, its decimals and a short
 // suffix. A value that overruns it is truncated rather than smeared over the
 // stack, and the columns are narrower than this long before it happens.
@@ -201,7 +214,7 @@ fn String Slider.readout(&self, char[] buffer)
 *>
 fn Vec2 Slider.layout(&self, Element* elem, Constraints constraints) @dynamic
 {
-	SliderStyle s = self.style.resolved();
+	SliderStyle s = self.style.resolved_for(elem);
 
 	Vec2 own = self.size;
 	if (own.x == 0.0f) own.x = constraints.max.x;
@@ -217,7 +230,7 @@ fn Vec2 Slider.layout(&self, Element* elem, Constraints constraints) @dynamic
 *>
 fn Vec2 Slider.track_span(&self, Element* elem)
 {
-	SliderStyle s = self.style.resolved();
+	SliderStyle s = self.style.resolved_for(elem);
 
 	float left  = s.label_width > 0.0f ? s.label_width + s.gap : 0.0f;
 	float right = s.value_width > 0.0f ? s.value_width + s.gap : 0.0f;
@@ -233,7 +246,7 @@ fn Vec2 Slider.track_span(&self, Element* elem)
 *>
 fn void Slider.paint(&self, Element* elem, Painter* painter) @dynamic
 {
-	SliderStyle s = self.style.resolved();
+	SliderStyle s = self.style.resolved_for(elem);
 
 	Vec2 span = self.track_span(elem);
 	float top = (elem.size.y - s.track_height) * 0.5f;
@@ -369,7 +382,7 @@ fn bool Slider.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 // would fill the undo stack with a single gesture.
 fn void Slider.take(&self, Element* elem, float x)
 {
-	SliderStyle s = self.style.resolved();
+	SliderStyle s = self.style.resolved_for(elem);
 
 	Vec2 span    = self.track_span(elem);
 	float travel = math::max(span.y - s.handle_width, 0.0f);

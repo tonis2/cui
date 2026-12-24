@@ -81,7 +81,7 @@ fn void MenuItemRow.describe(&self, Element* elem, Description* out) @dynamic
 
 fn void Segmented.describe(&self, Element* elem, Description* out) @dynamic
 {
-	SegmentedStyle s = self.style.resolved();
+	SegmentedStyle s = self.style.resolved_for(elem);
 	if (self.selected >= 0 && self.selected < self.options.len) out.value = self.options[self.selected];
 	float left = 0;
 	foreach (option : self.options)
@@ -94,13 +94,13 @@ fn void Segmented.describe(&self, Element* elem, Description* out) @dynamic
 
 fn void IconStrip.describe(&self, Element* elem, Description* out) @dynamic
 {
-	IconStripStyle s = self.style.resolved();
+	IconStripStyle s = self.style.resolved_for(elem);
 	foreach (usz i, cell : self.cells) out.part(cell.tip, { s.cell.x * (float)i, 0 }, s.cell);
 }
 
 fn void Steps.describe(&self, Element* elem, Description* out) @dynamic
 {
-	StepsStyle s = self.style.resolved();
+	StepsStyle s = self.style.resolved_for(elem);
 	foreach (usz i, step : self.steps)
 	{
 		out.part(step.label, { self.step_left(elem, (sz)i), 0 }, { self.step_width(elem.ui, step, s), elem.size.y });
@@ -109,7 +109,7 @@ fn void Steps.describe(&self, Element* elem, Description* out) @dynamic
 
 fn void Tree.describe(&self, Element* elem, Description* out) @dynamic
 {
-	TreeStyle style = self.style.resolved();
+	TreeStyle style = self.style.resolved_for(elem);
 	if (self.selected < self.rows.len) out.value = self.rows[self.selected].label;
 	foreach (usz i, row : self.rows)
 	{
@@ -119,7 +119,7 @@ fn void Tree.describe(&self, Element* elem, Description* out) @dynamic
 
 fn void FileBrowser.describe(&self, Element* elem, Description* out) @dynamic
 {
-	FileBrowserStyle style = self.style.resolved();
+	FileBrowserStyle style = self.style.resolved_for(elem);
 	out.value = self.directory.str_view();
 	for (usz row = 0; row < self.rows(); row++)
 	{
@@ -133,4 +133,35 @@ fn void NodeCard.describe(&self, Element* elem, Description* out) @dynamic
 {
 	NodeGraph* graph = self.graph(elem);
 	if (self.node < graph.nodes.len) out.text = graph.nodes[self.node].title;
+}
+
+fn void Tabs.describe(&self, Element* elem, Description* out) @dynamic
+{
+	TabsStyle s = self.style.resolved_for(elem);
+	if (self.active < self.labels.len) out.value = self.labels[self.active];
+	float x = 0.0f;
+	for (usz i = 0; i < self.labels.len; i++)
+	{
+		float w = self.tab_width(elem.ui, s, i, elem.size.x);
+		out.part(self.labels[i], { x, 0.0f }, { w, s.height });
+		x += w;
+	}
+}
+
+fn void ProgressBar.describe(&self, Element* elem, Description* out) @dynamic
+{
+	out.text = self.label;
+	out.value = string::tformat("%.0f%%", self.value * 100.0f);
+}
+
+fn void RadialGauge.describe(&self, Element* elem, Description* out) @dynamic
+{
+	out.text = self.label;
+	out.value = string::tformat("%.0f%%", self.value * 100.0f);
+}
+
+fn void DragFloat.describe(&self, Element* elem, Description* out) @dynamic
+{
+	out.text = self.label;
+	out.value = string::tformat("%.3f%s", self.value, self.disabled ? " disabled" : "");
 }

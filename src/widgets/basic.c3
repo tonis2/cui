@@ -103,12 +103,76 @@ fn Vec2 align_in(Vec2 outer, Vec2 inner, CrossAlign h, CrossAlign v, Vec2 margin
 }
 
 <*
+ Expands a single child to fill its share of remaining main-axis space inside a
+ `Row` or `Column`. Outside a flex container it passes constraints straight
+ through to its child.
+*>
+struct Expanded (Widget)
+{
+	float flex; // weight relative to sibling flex items; <= 0 means 1.0
+}
+
+<*
+ Passes offered constraints to the single child and returns its size.
+
+ @param elem : `The element this widget is attached to.`
+ @param constraints : `The size range offered by the parent.`
+ @return `The child size clamped to constraints, or constraints.min when empty.`
+*>
+fn Vec2 Expanded.layout(&self, Element* elem, Constraints constraints) @dynamic
+{
+	if (elem.children.len() == 0) return constraints.min;
+	Vec2 child = elem.layout_child(0, constraints);
+	elem.place_child(0, { 0, 0 });
+	return constraints.constrain(child);
+}
+
+<*
+ Empty flexible gap inside a `Row` or `Column` that absorbs remaining main-axis
+ space. Outside a flex container it takes `min_size` along zeroed space.
+*>
+struct Spacer (Widget)
+{
+	float flex; // weight relative to sibling flex items; <= 0 means 1.0
+	float min_size; // minimum main-axis extent in px
+}
+
+<*
+ Returns zero (or `min_size` clamped) when laid out outside `Row`/`Column`.
+
+ @param elem : `The element this widget is attached to.`
+ @param constraints : `The size range offered by the parent.`
+ @return `The resolved empty space.`
+*>
+fn Vec2 Spacer.layout(&self, Element* elem, Constraints constraints) @dynamic
+{
+	float min_s = math::max(self.min_size, 0.0f);
+	return constraints.constrain({ min_s, min_s });
+}
+
+fn float flex_weight(Element* child) @local
+{
+	if (child.is_widget(Expanded))
+	{
+		float f = child.widget_as(Expanded).flex;
+		return f > 0.0f ? f : 1.0f;
+	}
+	if (child.is_widget(Spacer))
+	{
+		float f = child.widget_as(Spacer).flex;
+		return f > 0.0f ? f : 1.0f;
+	}
+	return 0.0f;
+}
+
+<*
  Stacks children vertically with a gap between them.
 
  By default it wraps its content; a non-zero `size` fixes that axis, and the
  alignments distribute whatever slack the fixed size (or the incoming
  constraints) creates. A wrap-content Column has no slack, so alignment only
- shows when something forces it bigger than its children.
+ shows when something forces it bigger than its children. `Expanded` and
+ `Spacer` children share remaining height proportionally in a second pass.
 *>
 struct Column (Widget)
 {
@@ -145,13 +209,75 @@ fn Vec2 Column.layout(&self, Element* elem, Constraints constraints) @dynamic
 		self.size.y > 0 ? math::min(self.size.y, constraints.max.y) : constraints.max.y,
 	};
 
-	for (sz i = 0; i < count; i++)
+	float total_flex = 0;
+	for (sz i = 0; i < count; i++) total_flex += flex_weight(elem.children[i]);
+
+	if (total_flex == 0.0f)
 	{
-		float remaining = math::max(avail.y - content, 0.0f);
-		Vec2 child_size = elem.layout_child(i, cui::loose({ avail.x, remaining }));
-		content += child_size.y;
-		if (i + 1 < count) content += self.gap;
-		cross = math::max(cross, child_size.x);
+		for (sz i = 0; i < count; i++)
+		{
+			float remaining = math::max(avail.y - content, 0.0f);
+			Vec2 child_size = elem.layout_child(i, cui::loose({ avail.x, remaining }));
+			content += child_size.y;
+			if (i + 1 < count) content += self.gap;
+			cross = math::max(cross, child_size.x);
+		}
+	}
+	else if (avail.y >= cui::UNBOUNDED * 0.5f)
+	{
+		for (sz i = 0; i < count; i++)
+		{
+			Element* child = elem.children[i];
+			Vec2 child_size;
+			if (child.is_widget(Spacer))
+			{
+				float min_s = math::max(child.widget_as(Spacer).min_size, 0.0f);
+				child_size = elem.layout_child(i, cui::tight({ 0.0f, min_s }));
+			}
+			else
+			{
+				child_size = elem.layout_child(i, cui::loose({ avail.x, cui::UNBOUNDED }));
+			}
+			content += child_size.y;
+			if (i + 1 < count) content += self.gap;
+			cross = math::max(cross, child_size.x);
+		}
+	}
+	else
+	{
+		float total_gap = count > 1 ? self.gap * (float)(count - 1) : 0.0f;
+		float fixed     = 0.0f;
+		for (sz i = 0; i < count; i++)
+		{
+			if (flex_weight(elem.children[i]) > 0.0f) continue;
+			float remaining = math::max(avail.y - fixed - total_gap, 0.0f);
+			Vec2 child_size = elem.layout_child(i, cui::loose({ avail.x, remaining }));
+			fixed += child_size.y;
+			cross = math::max(cross, child_size.x);
+		}
+
+		float free_space = math::max(avail.y - fixed - total_gap, 0.0f);
+		for (sz i = 0; i < count; i++)
+		{
+			Element* child = elem.children[i];
+			float w = flex_weight(child);
+			if (w == 0.0f) continue;
+			float share = free_space * (w / total_flex);
+			Vec2 child_size;
+			if (child.is_widget(Spacer))
+			{
+				float min_s = math::max(child.widget_as(Spacer).min_size, 0.0f);
+				child_size = elem.layout_child(i, cui::tight({ 0.0f, math::max(share, min_s) }));
+			}
+			else
+			{
+				child_size = elem.layout_child(i, { .min = { 0.0f, share }, .max = { avail.x, share } });
+			}
+			cross = math::max(cross, child_size.x);
+		}
+
+		content = total_gap;
+		for (sz i = 0; i < count; i++) content += elem.children[i].size.y;
 	}
 
 	Vec2 own = constraints.constrain(
@@ -184,7 +310,7 @@ fn Vec2 Column.layout(&self, Element* elem, Constraints constraints) @dynamic
 
 <*
  Stacks children left to right with a gap between them — the horizontal twin of
- Column, with the same wrap-content and alignment rules.
+ Column, with the same wrap-content, alignment, and flex rules.
 *>
 struct Row (Widget)
 {
@@ -214,13 +340,75 @@ fn Vec2 Row.layout(&self, Element* elem, Constraints constraints) @dynamic
 		self.size.y > 0 ? math::min(self.size.y, constraints.max.y) : constraints.max.y,
 	};
 
-	for (sz i = 0; i < count; i++)
+	float total_flex = 0;
+	for (sz i = 0; i < count; i++) total_flex += flex_weight(elem.children[i]);
+
+	if (total_flex == 0.0f)
 	{
-		float remaining = math::max(avail.x - content, 0.0f);
-		Vec2 child_size = elem.layout_child(i, cui::loose({ remaining, avail.y }));
-		content += child_size.x;
-		if (i + 1 < count) content += self.gap;
-		cross = math::max(cross, child_size.y);
+		for (sz i = 0; i < count; i++)
+		{
+			float remaining = math::max(avail.x - content, 0.0f);
+			Vec2 child_size = elem.layout_child(i, cui::loose({ remaining, avail.y }));
+			content += child_size.x;
+			if (i + 1 < count) content += self.gap;
+			cross = math::max(cross, child_size.y);
+		}
+	}
+	else if (avail.x >= cui::UNBOUNDED * 0.5f)
+	{
+		for (sz i = 0; i < count; i++)
+		{
+			Element* child = elem.children[i];
+			Vec2 child_size;
+			if (child.is_widget(Spacer))
+			{
+				float min_s = math::max(child.widget_as(Spacer).min_size, 0.0f);
+				child_size = elem.layout_child(i, cui::tight({ min_s, 0.0f }));
+			}
+			else
+			{
+				child_size = elem.layout_child(i, cui::loose({ cui::UNBOUNDED, avail.y }));
+			}
+			content += child_size.x;
+			if (i + 1 < count) content += self.gap;
+			cross = math::max(cross, child_size.y);
+		}
+	}
+	else
+	{
+		float total_gap = count > 1 ? self.gap * (float)(count - 1) : 0.0f;
+		float fixed     = 0.0f;
+		for (sz i = 0; i < count; i++)
+		{
+			if (flex_weight(elem.children[i]) > 0.0f) continue;
+			float remaining = math::max(avail.x - fixed - total_gap, 0.0f);
+			Vec2 child_size = elem.layout_child(i, cui::loose({ remaining, avail.y }));
+			fixed += child_size.x;
+			cross = math::max(cross, child_size.y);
+		}
+
+		float free_space = math::max(avail.x - fixed - total_gap, 0.0f);
+		for (sz i = 0; i < count; i++)
+		{
+			Element* child = elem.children[i];
+			float w = flex_weight(child);
+			if (w == 0.0f) continue;
+			float share = free_space * (w / total_flex);
+			Vec2 child_size;
+			if (child.is_widget(Spacer))
+			{
+				float min_s = math::max(child.widget_as(Spacer).min_size, 0.0f);
+				child_size = elem.layout_child(i, cui::tight({ math::max(share, min_s), 0.0f }));
+			}
+			else
+			{
+				child_size = elem.layout_child(i, { .min = { share, 0.0f }, .max = { share, avail.y } });
+			}
+			cross = math::max(cross, child_size.y);
+		}
+
+		content = total_gap;
+		for (sz i = 0; i < count; i++) content += elem.children[i].size.x;
 	}
 
 	Vec2 own = constraints.constrain(
@@ -409,12 +597,31 @@ fn Vec2 Card.layout(&self, Element* elem, Constraints constraints) @dynamic
 *>
 fn void Card.paint(&self, Element* elem, Painter* painter) @dynamic
 {
+	RectStyle style = self.style;
+	Color sc = self.shadow_color;
+	bool style_unset = ((Vec4)style.color).w == 0.0f && style.border_width == 0.0f && style.texture == cui::NO_TEXTURE;
+	if (style_unset || ((Vec4)sc).w == 0.0f)
+	{
+		if (try theme = theme_of(elem))
+		{
+			if (style_unset)
+			{
+				style = {
+					.color = theme.panel,
+					.border_color = theme.border,
+					.border_width = 1.0f,
+					.border_radius = theme.radii(),
+				};
+			}
+			if (((Vec4)sc).w == 0.0f) sc = theme.shadow;
+		}
+	}
 	if (self.shadow > 0)
 	{
-		Color sc = ((Vec4)self.shadow_color).w > 0 ? self.shadow_color : CARD_SHADOW_COLOR;
-		painter.rect_shadow({ 0, 0 }, elem.size, self.shadow, sc, self.style.border_radius);
+		if (((Vec4)sc).w == 0.0f) sc = CARD_SHADOW_COLOR;
+		painter.rect_shadow({ 0, 0 }, elem.size, self.shadow, sc, style.border_radius);
 	}
-	painter.rect({ 0, 0 }, elem.size, self.style);
+	painter.rect({ 0, 0 }, elem.size, style);
 }
 
 <*
@@ -428,6 +635,67 @@ fn void Card.paint(&self, Element* elem, Painter* painter) @dynamic
 fn bool Card.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 {
 	return event.kind == MouseEventKind.PRESS || event.kind == MouseEventKind.RELEASE;
+}
+
+<*
+ Content-wrapping panel drawn with a 9-slice texture so corners stay crisp at
+ any size. Zero `size` axes wrap the largest child plus `insets`.
+*>
+struct NineSlice (Widget)
+{
+	Vec2 size; // per axis: 0 = wrap content
+	NineSliceStyle style;
+	Insets insets;
+}
+
+<*
+ Lays children out loosely inside `insets` (capped by fixed `size` axes).
+
+ @param elem : `The element this widget is attached to.`
+ @param constraints : `The size range offered by the parent.`
+ @return `The resolved panel size.`
+*>
+fn Vec2 NineSlice.layout(&self, Element* elem, Constraints constraints) @dynamic
+{
+	Vec2 pad = {
+		self.insets.left + self.insets.right,
+		self.insets.top + self.insets.bottom,
+	};
+	Vec2 avail = {
+		self.size.x > 0 ? math::min(self.size.x, constraints.max.x) : constraints.max.x,
+		self.size.y > 0 ? math::min(self.size.y, constraints.max.y) : constraints.max.y,
+	};
+	Constraints inner = cui::loose({
+		math::max(avail.x - pad.x, 0.0f),
+		math::max(avail.y - pad.y, 0.0f),
+	});
+
+	Vec2 content = { 0, 0 };
+	for (sz i = 0; i < elem.children.len(); i++)
+	{
+		Vec2 child = elem.layout_child(i, inner);
+		elem.place_child(i, { self.insets.left, self.insets.top });
+		content.x = math::max(content.x, child.x);
+		content.y = math::max(content.y, child.y);
+	}
+
+	return constraints.constrain(
+		{
+			self.size.x > 0 ? self.size.x : content.x + pad.x,
+			self.size.y > 0 ? self.size.y : content.y + pad.y,
+		}
+	);
+}
+
+<*
+ Draws the 9-slice panel filling the element.
+
+ @param elem : `The element this widget is attached to.`
+ @param painter : `The painter to draw into, in element-local coordinates.`
+*>
+fn void NineSlice.paint(&self, Element* elem, Painter* painter) @dynamic
+{
+	painter.nine_slice({ 0, 0 }, elem.size, self.style);
 }
 
 // ---------------------------------------------------------------------------
@@ -770,21 +1038,66 @@ struct Button (Widget)
 fn void Button.paint(&self, Element* elem, Painter* painter) @dynamic
 {
 	if (elem.size.x <= 0.0f || elem.size.y <= 0.0f) return;
-	RectStyle style = self.style;
-	if (self.held && ((Vec4)self.press_style.color).w > 0)
+	RectStyle base = self.style;
+	RectStyle hover = self.hover_style;
+	RectStyle press = self.press_style;
+	TextStyle label_style = self.label_style;
+
+	bool style_unset = ((Vec4)base.color).w == 0.0f && base.border_width == 0.0f && base.texture == cui::NO_TEXTURE;
+	bool label_unset = self.label.len > 0 && (((Vec4)label_style.color).w == 0.0f || label_style.size == 0.0f || label_style.font == 0);
+	if (style_unset || label_unset)
 	{
-		style = self.press_style;
+		if (try theme = theme_of(elem))
+		{
+			if (style_unset)
+			{
+				Vec4 r = theme.radii();
+				base = {
+					.color = theme.control,
+					.border_color = theme.border,
+					.border_width = 1.0f,
+					.border_radius = r,
+				};
+				if (((Vec4)hover.color).w == 0.0f)
+				{
+					hover = {
+						.color = theme.hover,
+						.border_color = theme.border,
+						.border_width = 1.0f,
+						.border_radius = r,
+					};
+				}
+				if (((Vec4)press.color).w == 0.0f)
+				{
+					press = {
+						.color = theme.active,
+						.border_color = theme.accent,
+						.border_width = 1.0f,
+						.border_radius = r,
+					};
+				}
+			}
+			if (((Vec4)label_style.color).w == 0.0f) label_style.color = theme.text;
+			if (label_style.size == 0.0f) label_style.size = theme.base_text_size();
+			if (label_style.font == 0) label_style.font = theme.font;
+		}
 	}
-	else if (self.hovered && ((Vec4)self.hover_style.color).w > 0)
+
+	RectStyle style = base;
+	if (self.held && ((Vec4)press.color).w > 0)
 	{
-		style = self.hover_style;
+		style = press;
+	}
+	else if (self.hovered && ((Vec4)hover.color).w > 0)
+	{
+		style = hover;
 	}
 	painter.rect({ 0, 0 }, elem.size, style);
 
 	if (self.label.len == 0) return;
 
-	Vec2 text = elem.ui.text.measure(self.label_style.font, self.label, self.label_style.size);
-	painter.text((elem.size - text) * 0.5f, self.label, self.label_style);
+	Vec2 text = elem.ui.text.measure(label_style.font, self.label, label_style.size);
+	painter.text((elem.size - text) * 0.5f, self.label, label_style);
 }
 
 <*
@@ -801,7 +1114,17 @@ fn Vec2 Button.layout(&self, Element* elem, Constraints constraints) @dynamic
 	Vec2 own = self.size;
 	if (self.label.len > 0)
 	{
-		Vec2 text = elem.ui.text.measure(self.label_style.font, self.label, self.label_style.size);
+		FontId font = self.label_style.font;
+		float text_size = self.label_style.size;
+		if (font == 0 || text_size == 0.0f)
+		{
+			if (try theme = theme_of(elem))
+			{
+				if (font == 0) font = theme.font;
+				if (text_size == 0.0f) text_size = theme.base_text_size();
+			}
+		}
+		Vec2 text = elem.ui.text.measure(font, self.label, text_size);
 		if (own.x == 0.0f) own.x = text.x + BUTTON_LABEL_PAD.x * 2.0f;
 		if (own.y == 0.0f) own.y = text.y + BUTTON_LABEL_PAD.y * 2.0f;
 	}
@@ -915,6 +1238,19 @@ fn CheckboxStyle CheckboxStyle.resolved(self)
 }
 
 <*
+ Returns this style when `box > 0`, otherwise the watched `Theme` style or
+ `DEFAULT_CHECKBOX_STYLE`.
+
+ @param elem : `The element querying the style.`
+*>
+fn CheckboxStyle CheckboxStyle.resolved_for(self, Element* elem)
+{
+	if (self.box > 0) return self;
+	if (try theme = theme_of(elem)) return theme.checkbox_style();
+	return DEFAULT_CHECKBOX_STYLE;
+}
+
+<*
  A tick box with its label beside it: the boolean sibling of Button.
 
  `@node((Checkbox) { .label = "Export rig", .checked = true, .on_change = &rig_toggled });`
@@ -944,7 +1280,7 @@ struct Checkbox (Widget)
 
 fn Vec2 Checkbox.layout(&self, Element* elem, Constraints constraints) @dynamic
 {
-	CheckboxStyle s = self.style.resolved();
+	CheckboxStyle s = self.style.resolved_for(elem);
 
 	Vec2 own = self.size;
 	if (own.x == 0.0f || own.y == 0.0f)
@@ -958,7 +1294,7 @@ fn Vec2 Checkbox.layout(&self, Element* elem, Constraints constraints) @dynamic
 
 fn void Checkbox.paint(&self, Element* elem, Painter* painter) @dynamic
 {
-	CheckboxStyle s = self.style.resolved();
+	CheckboxStyle s = self.style.resolved_for(elem);
 
 	// Centred in whatever height the row ended up at, so a tick beside a taller
 	// label does not sit on its baseline.
@@ -1048,10 +1384,14 @@ fn bool Checkbox.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 struct Label (Widget)
 {
 	String text; // borrowed; must outlive the element (a literal is ideal)
-	FontId font; // from Ui.load_font; 0 = the first loaded font
-	float size; // em size in px; 0 uses cui::DEFAULT_TEXT_SIZE
-	Color color; // text color — the zero default is fully transparent
+	FontId font; // from Ui.load_font; 0 = the first loaded font (or Theme.font)
+	float size; // em size in px; 0 uses Theme.text_size or cui::DEFAULT_TEXT_SIZE
+	Color color; // text color — zero falls back to Theme.text when provided
 	TextOverflow overflow; // past the offered width: VISIBLE (default), ELLIPSIS or WRAP
+	float outline_width; // SDF outline thickness in px; 0 = none
+	Color outline_color; // SDF outline color
+	Vec2 shadow_offset; // drop shadow offset in px
+	Color shadow_color; // drop shadow color; alpha 0 = none
 }
 
 // Text is decoration, and decoration must not eat the clicks meant for what it
@@ -1073,8 +1413,18 @@ fn void Label.mount(&self, Element* elem) @dynamic
 *>
 fn Vec2 Label.layout(&self, Element* elem, Constraints constraints) @dynamic
 {
+	FontId font = self.font;
+	float text_size = self.size;
+	if (font == 0 || text_size == 0.0f)
+	{
+		if (try theme = theme_of(elem))
+		{
+			if (font == 0) font = theme.font;
+			if (text_size == 0.0f) text_size = theme.base_text_size();
+		}
+	}
 	return constraints.constrain(
-		elem.ui.text.measure_box(self.font, self.text, self.size, constraints.max.x, self.overflow));
+		elem.ui.text.measure_box(font, self.text, text_size, constraints.max.x, self.overflow));
 }
 
 <*
@@ -1086,8 +1436,33 @@ fn Vec2 Label.layout(&self, Element* elem, Constraints constraints) @dynamic
 fn void Label.paint(&self, Element* elem, Painter* painter) @dynamic
 {
 	if (elem.size.x <= 0.0f || elem.size.y <= 0.0f) return;
-	painter.text_box({ 0, 0 }, self.text, { .font = self.font, .size = self.size, .color = self.color },
-		elem.size.x, self.overflow);
+	FontId font = self.font;
+	float text_size = self.size;
+	Color color = self.color;
+	if (font == 0 || text_size == 0.0f || ((Vec4)color).w == 0.0f)
+	{
+		if (try theme = theme_of(elem))
+		{
+			if (font == 0) font = theme.font;
+			if (text_size == 0.0f) text_size = theme.base_text_size();
+			if (((Vec4)color).w == 0.0f) color = theme.text;
+		}
+	}
+	painter.text_box(
+		{ 0, 0 },
+		self.text,
+		{
+			.font = font,
+			.size = text_size,
+			.color = color,
+			.outline_width = self.outline_width,
+			.outline_color = self.outline_color,
+			.shadow_offset = self.shadow_offset,
+			.shadow_color = self.shadow_color,
+		},
+		elem.size.x,
+		self.overflow
+	);
 }
 
 // ---------------------------------------------------------------------------
@@ -1113,9 +1488,13 @@ struct LiveLabel (Widget)
 	LiveTextFn text_of;
 	Vec2 size;
 	FontId font;
-	float text_size; // em size in px; 0 uses cui::DEFAULT_TEXT_SIZE
+	float text_size; // em size in px; 0 uses Theme.text_size or cui::DEFAULT_TEXT_SIZE
 	Color color;
 	TextOverflow overflow; // handed to the Label; see Label.overflow
+	float outline_width;
+	Color outline_color;
+	Vec2 shadow_offset;
+	Color shadow_color;
 	String shown; // owned; what the Label child is showing
 }
 
@@ -1143,7 +1522,19 @@ fn Element* LiveLabel.build(&self, Element* elem) @dynamic
 	if (self.shown.len == 0) self.refresh(elem);
 	return @subtree(elem.ui)
 	{
-		@node((Label) { .text = self.shown, .font = self.font, .size = self.text_size, .color = self.color, .overflow = self.overflow });
+		@node(
+			(Label) {
+				.text = self.shown,
+				.font = self.font,
+				.size = self.text_size,
+				.color = self.color,
+				.overflow = self.overflow,
+				.outline_width = self.outline_width,
+				.outline_color = self.outline_color,
+				.shadow_offset = self.shadow_offset,
+				.shadow_color = self.shadow_color,
+			}
+		);
 	};
 }
 

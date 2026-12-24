@@ -136,6 +136,19 @@ fn TooltipStyle TooltipStyle.resolved(self)
 }
 
 <*
+ Returns this style when `delay > 0`, otherwise the watched `Theme` style or
+ `DEFAULT_TOOLTIP_STYLE`.
+
+ @param elem : `The element querying the style.`
+*>
+fn TooltipStyle TooltipStyle.resolved_for(self, Element* elem)
+{
+	if (self.delay > 0) return self;
+	if (try theme = theme_of(elem)) return theme.tooltip_style();
+	return DEFAULT_TOOLTIP_STYLE;
+}
+
+<*
  Shows the hovered `Tooltip`'s text. Mount one, last in the root, so it paints
  above every pane.
 *>
@@ -172,7 +185,7 @@ fn Vec2 TooltipHost.layout(&self, Element* elem, Constraints constraints) @dynam
 fn void TooltipHost.update(&self, Element* elem, float dt) @dynamic
 {
 	Ui* ui = elem.ui;
-	TooltipStyle style = self.style.resolved();
+	TooltipStyle style = self.style.resolved_for(elem);
 	Vec2 mouse = ui.input.mouse;
 
 	Element* found = ui.hovered ? tooltip_above(ui.hovered) : null;
@@ -232,7 +245,7 @@ fn void TooltipHost.hide(&self, Element* elem)
 fn void TooltipHost.paint(&self, Element* elem, Painter* painter) @dynamic
 {
 	if (!self.visible || self.shown.len == 0) return;
-	TooltipStyle style = self.style.resolved();
+	TooltipStyle style = self.style.resolved_for(elem);
 
 	// Wrapped to the style's width, or to the window's when that is narrower.
 	float room = math::min(style.max_width, elem.size.x - style.pad.x * 2.0f - 4.0f);

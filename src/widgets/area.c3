@@ -93,6 +93,19 @@ fn AreaStyle AreaStyle.resolved(self)
 }
 
 <*
+ Returns this style when `tab_height > 0`, otherwise the watched `Theme` style
+ or `DEFAULT_AREA_STYLE`.
+
+ @param elem : `The element querying the style.`
+*>
+fn AreaStyle AreaStyle.resolved_for(self, Element* elem)
+{
+	if (self.tab_height > 0) return self;
+	if (try theme = theme_of(elem)) return theme.area_style();
+	return DEFAULT_AREA_STYLE;
+}
+
+<*
  Builds one view's content as a detached subtree (the shape `@subtree` returns).
  Receives only the Ui, like OnClick — the builder reaches the app through
  `ui.inherit`, since the registry is data and C3 functions close over nothing.
@@ -352,7 +365,7 @@ fn Element* AreaHost.build(&self, Element* elem) @dynamic
 	Element* pane = ui.@node((AreaPane) { .areas = self.areas, .node = self.areas.root, .host = elem });
 	if (!self.menu_node) return pane;
 
-	AreaStyle s = self.areas.style.resolved();
+	AreaStyle s = self.areas.style.resolved_for(elem);
 
 	AreaMenuEntry[3] slots;
 	AreaMenuEntry[] entries;
@@ -483,7 +496,7 @@ fn Element* AreaPane.build(&self, Element* elem) @dynamic
 		return ui.@node((Column) { }, strip, content);
 	}
 
-	AreaStyle s     = self.areas.style.resolved();
+	AreaStyle s     = self.areas.style.resolved_for(elem);
 	Element* a      = ui.@node((AreaPane) { .areas = self.areas, .node = self.node.first, .host = self.host });
 	Element* b      = ui.@node((AreaPane) { .areas = self.areas, .node = self.node.second, .host = self.host });
 	// The handle last: siblings hit-test in reverse order, so the divider wins
@@ -655,7 +668,7 @@ struct AreaTabStrip (Widget)
 
 fn Vec2 AreaTabStrip.layout(&self, Element* elem, Constraints constraints) @dynamic
 {
-	AreaStyle s = self.areas.style.resolved();
+	AreaStyle s = self.areas.style.resolved_for(elem);
 	return constraints.constrain({ constraints.max.x, s.tab_height });
 }
 
@@ -718,7 +731,7 @@ fn int AreaTabStrip.zone_at(&self, Element* elem, Vec2 pos)
 {
 	if (pos.x < 0 || pos.y < 0 || pos.y >= elem.size.y) return AREA_ZONE_NONE;
 
-	AreaStyle s = self.areas.style.resolved();
+	AreaStyle s = self.areas.style.resolved_for(elem);
 	float pad;
 	float cap = self.fit(elem.ui, s, elem.size.x, &pad);
 	float x     = 0;
@@ -733,7 +746,7 @@ fn int AreaTabStrip.zone_at(&self, Element* elem, Vec2 pos)
 
 fn void AreaTabStrip.paint(&self, Element* elem, Painter* painter) @dynamic
 {
-	AreaStyle s = self.areas.style.resolved();
+	AreaStyle s = self.areas.style.resolved_for(elem);
 	float h     = elem.size.y;
 	painter.rect({ 0, 0 }, elem.size, { .color = s.strip_color });
 	painter.rect({ 0, h - 1 }, { elem.size.x, 1 }, { .color = s.strip_border });
@@ -762,7 +775,7 @@ fn void AreaTabStrip.paint(&self, Element* elem, Painter* painter) @dynamic
 
 fn void AreaTabStrip.describe(&self, Element* elem, Description* out) @dynamic
 {
-	AreaStyle s = self.areas.style.resolved();
+	AreaStyle s = self.areas.style.resolved_for(elem);
 	float pad;
 	float cap = self.fit(elem.ui, s, elem.size.x, &pad);
 	float x = 0;

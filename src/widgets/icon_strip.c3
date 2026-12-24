@@ -49,6 +49,19 @@ fn IconStripStyle IconStripStyle.resolved(self)
 }
 
 <*
+ Returns this style when `cell.x > 0`, otherwise the watched `Theme` style or
+ `DEFAULT_ICON_STRIP_STYLE`.
+
+ @param elem : `The element querying the style.`
+*>
+fn IconStripStyle IconStripStyle.resolved_for(self, Element* elem)
+{
+	if (self.cell.x > 0) return self;
+	if (try theme = theme_of(elem)) return theme.icon_strip_style();
+	return DEFAULT_ICON_STRIP_STYLE;
+}
+
+<*
  Draws one cell's icon.
 
  @param cell : "Which cell"
@@ -81,7 +94,7 @@ struct IconStrip (Widget)
 *>
 fn Vec2 IconStrip.layout(&self, Element* elem, Constraints constraints) @dynamic
 {
-	Vec2 cell = self.style.resolved().cell;
+	Vec2 cell = self.style.resolved_for(elem).cell;
 	return constraints.constrain({ cell.x * (float)self.cells.len, cell.y });
 }
 
@@ -102,7 +115,7 @@ fn void IconStrip.update(&self, Element* elem, float dt) @dynamic
 
 fn void IconStrip.paint(&self, Element* elem, Painter* painter) @dynamic
 {
-	IconStripStyle s = self.style.resolved();
+	IconStripStyle s = self.style.resolved_for(elem);
 	painter.rect({ 0, 0 }, elem.size, { .color = s.fill, .border_radius = s.border_radius });
 
 	foreach (usz i, cell : self.cells)
@@ -129,9 +142,9 @@ fn void IconStrip.paint(&self, Element* elem, Painter* painter) @dynamic
 <*
  Which cell is under a point in element-local pixels, or -1.
 *>
-fn sz IconStrip.cell_at(&self, Vec2 pixel)
+fn sz IconStrip.cell_at(&self, Vec2 pixel, Element* elem = null)
 {
-	Vec2 cell = self.style.resolved().cell;
+	Vec2 cell = elem ? self.style.resolved_for(elem).cell : self.style.resolved().cell;
 	if (pixel.x < 0 || pixel.y < 0 || pixel.y >= cell.y) return -1;
 	usz index = (usz)(pixel.x / cell.x);
 	return index < self.cells.len ? (sz)index : -1;
@@ -139,7 +152,7 @@ fn sz IconStrip.cell_at(&self, Vec2 pixel)
 
 fn bool IconStrip.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 {
-	sz over = self.cell_at(event.pos);
+	sz over = self.cell_at(event.pos, elem);
 	switch (event.kind)
 	{
 		case PRESS:
@@ -179,6 +192,6 @@ fn String icon_strip_tip(Element* holder, Vec2 pos)
 {
 	Element* strip = holder.children[0];
 	IconStrip* self = strip.widget_as(IconStrip);
-	sz over = self.cell_at(pos - strip.absolute);
+	sz over = self.cell_at(pos - strip.absolute, strip);
 	return over >= 0 ? self.cells[over].tip : "";
 }

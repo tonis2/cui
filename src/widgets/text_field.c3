@@ -145,6 +145,19 @@ fn TextFieldStyle TextFieldStyle.resolved(self)
 	return self.text_size == 0.0f ? DEFAULT_TEXT_FIELD_STYLE : self;
 }
 
+<*
+ Returns this style when `text_size != 0`, otherwise the watched `Theme` style
+ or `DEFAULT_TEXT_FIELD_STYLE`.
+
+ @param elem : `The element querying the style.`
+*>
+fn TextFieldStyle TextFieldStyle.resolved_for(self, Element* elem)
+{
+	if (self.text_size != 0.0f) return self;
+	if (try theme = theme_of(elem)) return theme.text_field_style();
+	return DEFAULT_TEXT_FIELD_STYLE;
+}
+
 struct TextField (Widget)
 {
 	<*
@@ -434,7 +447,7 @@ fn usz TextField.length(&self) => (usz)self.text.len();
 
 fn Vec2 TextField.layout(&self, Element* elem, Constraints constraints) @dynamic
 {
-	TextFieldStyle style = self.style.resolved();
+	TextFieldStyle style = self.style.resolved_for(elem);
 
 	// Measured against a fixed sample rather than the current text: a field whose
 	// height changed with what was typed in it would move everything under it on
@@ -454,7 +467,7 @@ fn Vec2 TextField.layout(&self, Element* elem, Constraints constraints) @dynamic
 
 fn void TextField.paint(&self, Element* elem, Painter* painter) @dynamic
 {
-	TextFieldStyle style = self.style.resolved();
+	TextFieldStyle style = self.style.resolved_for(elem);
 
 	painter.rect(
 		{ 0, 0 },
@@ -535,7 +548,7 @@ fn float TextField.offset_of(&self, Element* elem, usz index)
 
 	String shown = self.text.str_view();
 	if (index > shown.len) index = shown.len;
-	return elem.ui.text.measure(0, shown[:index], self.style.resolved().text_size).x;
+	return elem.ui.text.measure(0, shown[:index], self.style.resolved_for(elem).text_size).x;
 }
 
 <*
@@ -569,7 +582,7 @@ fn void TextField.update(&self, Element* elem, float dt) @dynamic
 
 	if (self.dragging && self.multiline)
 	{
-		TextFieldStyle style = self.style.resolved();
+		TextFieldStyle style = self.style.resolved_for(elem);
 		float overshoot = 0.0f;
 		if (self.last_drag_pos.y < style.padding.y)
 		{
@@ -1020,7 +1033,7 @@ fn bool TextField.apply(&self, Element* elem, Key key)
 		case Key.PAGE_UP:
 		case Key.PAGE_DOWN:
 			if (!self.multiline) return false;
-			TextFieldStyle style = self.style.resolved();
+			TextFieldStyle style = self.style.resolved_for(elem);
 			float step = math::max(self.line_height(elem), 1.0f);
 			int page = math::max(1, (int)math::floor((elem.size.y - style.padding.y * 2.0f) / step));
 			self.move_line(elem, key == Key.PAGE_UP ? -page : page, shift_held(elem.ui));
@@ -1330,7 +1343,7 @@ fn void TextField.on_hover(&self, Element* elem, bool entered) @dynamic
 *>
 fn usz TextField.caret_for(&self, Element* elem, float x)
 {
-	TextFieldStyle style = self.style.resolved();
+	TextFieldStyle style = self.style.resolved_for(elem);
 	String shown         = self.text.str_view();
 	float wanted         = x - style.padding.x + self.scroll;
 	if (wanted <= 0.0f) return 0;
@@ -1489,7 +1502,7 @@ fn float line_step(float line) @local => math::ceil(line * 1.25f);
 
 fn float TextField.line_height(&self, Element* elem)
 {
-	return line_step(elem.ui.text.measure(0, "Mg", self.style.resolved().text_size).y);
+	return line_step(elem.ui.text.measure(0, "Mg", self.style.resolved_for(elem).text_size).y);
 }
 
 <*
@@ -1499,7 +1512,7 @@ fn float TextField.line_height(&self, Element* elem)
 fn TextLine[] TextField.wrapped_lines(&self, Element* elem)
 {
 	self.ensure();
-	TextFieldStyle style = self.style.resolved();
+	TextFieldStyle style = self.style.resolved_for(elem);
 	float width = math::max(elem.size.x - style.padding.x * 2.0f, 1.0f);
 	if (self.lines_valid && self.wrapped_version == self.edit_version
 		&& self.wrapped_width == width && self.wrapped_text_size == style.text_size)
@@ -1594,7 +1607,7 @@ fn bool TextField.scrollbar_metrics(&self, Element* elem, float* out_max_scroll,
 	float step = self.line_height(elem);
 	if (step <= 0.0f) return false;
 
-	TextFieldStyle style = self.style.resolved();
+	TextFieldStyle style = self.style.resolved_for(elem);
 	TextLine[] lines = self.wrapped_lines(elem);
 	float inner_h = elem.size.y - style.padding.y * 2.0f;
 	float content_h = (float)lines.len * step;
@@ -1614,7 +1627,7 @@ fn bool TextField.scrollbar_metrics(&self, Element* elem, float* out_max_scroll,
 fn float TextField.clamp_scroll(&self, Element* elem, float scroll)
 {
 	TextLine[] lines = self.wrapped_lines(elem);
-	TextFieldStyle style = self.style.resolved();
+	TextFieldStyle style = self.style.resolved_for(elem);
 	float inner = elem.size.y - style.padding.y * 2.0f;
 	float most = math::max(0.0f, (float)lines.len * self.line_height(elem) - inner);
 	return math::clamp(scroll, 0.0f, most);
@@ -1698,7 +1711,7 @@ fn void TextField.paint_lines(&self, Element* elem, Painter* painter, TextFieldS
 fn usz TextField.caret_at(&self, Element* elem, Vec2 pos)
 {
 	if (!self.multiline) return self.caret_for(elem, pos.x);
-	TextFieldStyle style = self.style.resolved();
+	TextFieldStyle style = self.style.resolved_for(elem);
 	TextLine[] lines = self.wrapped_lines(elem);
 	float step = self.line_height(elem);
 	int row = 0;
@@ -1714,7 +1727,7 @@ fn usz TextField.caret_at(&self, Element* elem, Vec2 pos)
 // The byte in `line` nearest `x` pixels from its start.
 fn usz TextField.index_in_line(&self, Element* elem, TextLine line, float x)
 {
-	TextFieldStyle style = self.style.resolved();
+	TextFieldStyle style = self.style.resolved_for(elem);
 	String text = self.text.str_view();
 	if (x <= 0.0f) return line.start;
 	float previous = 0.0f;
@@ -1736,7 +1749,7 @@ fn usz TextField.index_in_line(&self, Element* elem, TextLine line, float x)
 *>
 fn void TextField.move_line(&self, Element* elem, int rows, bool extend, int edge = 0)
 {
-	TextFieldStyle style = self.style.resolved();
+	TextFieldStyle style = self.style.resolved_for(elem);
 	String text = self.text.str_view();
 	TextLine[] lines = self.wrapped_lines(elem);
 	usz row = line_of(lines, self.caret);

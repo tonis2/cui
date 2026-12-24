@@ -12,7 +12,7 @@ import std::core::test;
 // of the GPU contract (see src/render/canvas.c3). A mismatch here renders scrambled.
 fn void gpu_struct_contract() @test
 {
-	test::eq(Drawing::size, 96);
+	test::eq(Drawing::size, 112);
 	test::eq(ClipEntry::size, 80);
 }
 

@@ -62,7 +62,7 @@ fn Element* choice_body(Ui* ui, any ctx) @local
 	float gap          = self.gap > 0 ? self.gap : CHOICE_GAP;
 	Element* answers   = ui.@node((Row) { .size = { CONFIRM_TEXT_W, 0 }, .main_align = END, .gap = gap });
 	foreach (slot : host.slots) answers.append(borrow_content(ui, slot));
-	return self.question.content(ui, self.style.resolved(), gap, answers);
+	return self.question.content(ui, self.style.resolved_for(host), gap, answers);
 }
 
 // The panel went away by the × or ESC — every route but `withdraw`.

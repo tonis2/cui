@@ -110,6 +110,19 @@ fn IconButtonStyle IconButtonStyle.resolved(self)
 }
 
 <*
+ Returns this style when `size.x > 0`, otherwise the watched `Theme` style or
+ `DEFAULT_ICON_BUTTON_STYLE`.
+
+ @param elem : `The element querying the style.`
+*>
+fn IconButtonStyle IconButtonStyle.resolved_for(self, Element* elem)
+{
+	if (self.size.x > 0) return self;
+	if (try theme = theme_of(elem)) return theme.icon_button_style();
+	return DEFAULT_ICON_BUTTON_STYLE;
+}
+
+<*
  Standalone clickable SVG icon button for tool rails and single icon actions.
 
  Sizes to `style.size` (or `size` per axis) instead of expanding to fill, so
@@ -144,7 +157,7 @@ struct IconButton (Widget)
 *>
 fn Vec2 IconButton.layout(&self, Element* elem, Constraints constraints) @dynamic
 {
-	IconButtonStyle s = self.style.resolved();
+	IconButtonStyle s = self.style.resolved_for(elem);
 	return constraints.constrain(
 		{
 			self.size.x > 0 ? self.size.x : s.size.x,
@@ -162,7 +175,7 @@ fn Vec2 IconButton.layout(&self, Element* elem, Constraints constraints) @dynami
 *>
 fn void IconButton.paint(&self, Element* elem, Painter* painter) @dynamic
 {
-	IconButtonStyle s = self.style.resolved();
+	IconButtonStyle s = self.style.resolved_for(elem);
 	Color bg          = s.fill;
 	Color ink         = s.ink;
 	Color border      = s.border;

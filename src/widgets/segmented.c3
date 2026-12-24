@@ -48,6 +48,19 @@ fn SegmentedStyle SegmentedStyle.resolved(self)
 	return self.height > 0 ? self : DEFAULT_SEGMENTED_STYLE;
 }
 
+<*
+ Returns this style when `height > 0`, otherwise the watched `Theme` style or
+ `DEFAULT_SEGMENTED_STYLE`.
+
+ @param elem : `The element querying the style.`
+*>
+fn SegmentedStyle SegmentedStyle.resolved_for(self, Element* elem)
+{
+	if (self.height > 0) return self;
+	if (try theme = theme_of(elem)) return theme.segmented_style();
+	return DEFAULT_SEGMENTED_STYLE;
+}
+
 fn float SegmentedStyle.segment_width(self, Ui* ui, String label)
 {
 	return ui.text.measure(self.font, label, self.text_size).x + 2 * self.pad_x;
@@ -154,7 +167,7 @@ struct Segmented (Widget)
 *>
 fn sz Segmented.index_at(&self, Element* elem, float x)
 {
-	SegmentedStyle s = self.style.resolved();
+	SegmentedStyle s = self.style.resolved_for(elem);
 	float left       = 0;
 	foreach (usz i, option : self.options)
 	{
@@ -167,7 +180,7 @@ fn sz Segmented.index_at(&self, Element* elem, float x)
 
 fn Vec2 Segmented.layout(&self, Element* elem, Constraints constraints) @dynamic
 {
-	SegmentedStyle s = self.style.resolved();
+	SegmentedStyle s = self.style.resolved_for(elem);
 	float width      = 0;
 	foreach (option : self.options) width += s.segment_width(elem.ui, option);
 	return constraints.constrain({ width, s.height });
@@ -175,7 +188,7 @@ fn Vec2 Segmented.layout(&self, Element* elem, Constraints constraints) @dynamic
 
 fn void Segmented.paint(&self, Element* elem, Painter* painter) @dynamic
 {
-	SegmentedStyle s = self.style.resolved();
+	SegmentedStyle s = self.style.resolved_for(elem);
 	painter.rect({ 0, 0 }, elem.size, { .color = s.fill, .border_radius = s.border_radius });
 	float left = 0;
 	usz last   = self.options.len - 1;
@@ -238,7 +251,7 @@ struct ToggleButton (Widget)
 
 fn Vec2 ToggleButton.layout(&self, Element* elem, Constraints constraints) @dynamic
 {
-	SegmentedStyle s = self.style.resolved();
+	SegmentedStyle s = self.style.resolved_for(elem);
 	return constraints.constrain(
 		{
 			self.size.x > 0 ? self.size.x : s.segment_width(elem.ui, self.label),
@@ -249,7 +262,7 @@ fn Vec2 ToggleButton.layout(&self, Element* elem, Constraints constraints) @dyna
 
 fn void ToggleButton.paint(&self, Element* elem, Painter* painter) @dynamic
 {
-	SegmentedStyle s = self.style.resolved();
+	SegmentedStyle s = self.style.resolved_for(elem);
 	Color fill       = self.on ? s.selected : (self.hovered || self.held ? s.hover : s.fill);
 	painter.rect(
 		{ 0, 0 },

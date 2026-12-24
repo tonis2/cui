@@ -90,6 +90,19 @@ fn MenuStyle MenuStyle.resolved(self)
 }
 
 <*
+ Returns this style when `bar_height > 0`, otherwise the watched `Theme` style
+ or `DEFAULT_MENU_STYLE`.
+
+ @param elem : `The element querying the style.`
+*>
+fn MenuStyle MenuStyle.resolved_for(self, Element* elem)
+{
+	if (self.bar_height > 0) return self;
+	if (try theme = theme_of(elem)) return theme.menu_style();
+	return DEFAULT_MENU_STYLE;
+}
+
+<*
  The live state of a dropdown entry, polled through MenuItem.state whenever the
  dropdown is (re)built — so a check mark set by a keyboard shortcut is already
  right the next time the menu opens, without anyone pushing updates into menu
@@ -215,7 +228,7 @@ struct PopupMenuItem (Widget)
 
 fn Vec2 PopupMenuItem.layout(&self, Element* elem, Constraints constraints) @dynamic
 {
-	MenuStyle s = self.style.resolved();
+	MenuStyle s = self.style.resolved_for(elem);
 	return constraints.constrain({ self.width > 0 ? self.width : PANEL_MIN_W, s.item_height });
 }
 
@@ -252,7 +265,7 @@ fn void hover_menu_row(Element* elem, MenuItem item, bool* hovered, bool entered
 	elem.request_paint();
 }
 
-fn void PopupMenuItem.paint(&self, Element* elem, Painter* painter) @dynamic => paint_menu_row(elem, painter, self.item, self.style.resolved(), self.hovered);
+fn void PopupMenuItem.paint(&self, Element* elem, Painter* painter) @dynamic => paint_menu_row(elem, painter, self.item, self.style.resolved_for(elem), self.hovered);
 fn void PopupMenuItem.on_hover(&self, Element* elem, bool entered) @dynamic => hover_menu_row(elem, self.item, &self.hovered, entered);
 
 fn bool PopupMenuItem.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
@@ -320,7 +333,7 @@ const float MENU_ARM_SLOP = 4.0;
 
 fn Element* MenuBar.build(&self, Element* elem) @dynamic
 {
-	MenuStyle s = self.style.resolved();
+	MenuStyle s = self.style.resolved_for(elem);
 	Ui* ui      = elem.ui;
 
 	// Over whatever the bar sits above while a dropdown is down — see
@@ -431,7 +444,7 @@ fn Vec2 MenuBar.layout(&self, Element* elem, Constraints constraints) @dynamic
 		elem.layout_child(0, cui::loose(constraints.max));
 		elem.place_child(0, { 0, 0 });
 	}
-	return constraints.constrain({ constraints.max.x, self.style.resolved().bar_height });
+	return constraints.constrain({ constraints.max.x, self.style.resolved_for(elem).bar_height });
 }
 
 <*
@@ -441,7 +454,7 @@ fn Vec2 MenuBar.layout(&self, Element* elem, Constraints constraints) @dynamic
 *>
 fn void MenuBar.paint(&self, Element* elem, Painter* painter) @dynamic
 {
-	MenuStyle s = self.style.resolved();
+	MenuStyle s = self.style.resolved_for(elem);
 	painter.rect({ 0, 0 }, elem.size, { .color = s.bar_color });
 	painter.rect({ 0, elem.size.y - 1 }, { elem.size.x, 1 }, { .color = s.bar_border });
 }
@@ -714,7 +727,7 @@ fn float Select.head_width(&self, Ui* ui, MenuStyle s)
 
 fn Element* Select.build(&self, Element* elem) @dynamic
 {
-	MenuStyle s    = self.style.resolved();
+	MenuStyle s    = self.style.resolved_for(elem);
 	Ui* ui         = elem.ui;
 	float w        = self.head_width(ui, s);
 	usz pick       = self.selected < self.options.len ? self.selected : self.options.len - 1;

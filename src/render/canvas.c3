@@ -31,6 +31,17 @@ typedef Texture = int;
 const Texture NO_TEXTURE = (Texture)0;
 
 <*
+ Per-drawing rendering flags stored in `Drawing.flags`. Must match the FLAG_*
+ constants in shaders/shader.shady.
+*>
+constset DrawingFlags : inline uint
+{
+	NONE            = 0,
+	GRADIENT_LINEAR = 1,
+	GRADIENT_RADIAL = 2,
+}
+
+<*
  One GPU-side primitive, produced by Painter and consumed by the renderer.
 
  Field order and sizes must match `struct Drawing` in shaders/shader.shady (scalar
@@ -41,7 +52,7 @@ struct Drawing
 {
 	DrawingKind kind;
 	int texture; // Texture handle as raw int; 0 = untextured
-	float border_width; // px; LINE/ARC store their thickness here, SHADOW its blur
+	float border_width; // px; LINE/ARC thickness, SHADOW blur, GLYPH SDF outline width
 	uint transform_id; // index into Canvas.transforms
 
 	Vec2 size; // quad bounds in pixels
@@ -57,9 +68,11 @@ struct Drawing
 	Vec4 border_color;
 
 	uint clip_id; // index into Canvas.clips, assigned by emit; 0 = unclipped
-	uint reserved0; // pad to a full group of four (see the layout rule above)
-	uint reserved1;
-	uint reserved2;
+	DrawingFlags flags; // GRADIENT_* mode for RECT/ELLIPSE
+	float aux0; // linear gradient dir.x or radial center.x
+	float aux1; // linear gradient dir.y or radial center.y
+
+	Vec4 extra; // UV sub-rect {u0, v0, u1, v1} when textured, or gradient end color
 }
 
 <*

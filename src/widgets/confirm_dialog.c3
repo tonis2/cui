@@ -71,6 +71,19 @@ fn ConfirmButtonStyle ConfirmButtonStyle.resolved(self)
 }
 
 <*
+ Returns this style when `height > 0`, otherwise the watched `Theme` style or
+ `DEFAULT_CONFIRM_BUTTONS`.
+
+ @param elem : `The element querying the style.`
+*>
+fn ConfirmButtonStyle ConfirmButtonStyle.resolved_for(self, Element* elem)
+{
+	if (self.height > 0) return self;
+	if (try theme = theme_of(elem)) return theme.confirm_button_style();
+	return DEFAULT_CONFIRM_BUTTONS;
+}
+
+<*
  The panel. Everything but the message and the two callbacks is configured
  where the node is declared; those arrive with the question.
 *>
@@ -140,8 +153,8 @@ fn Element* confirm_body(Ui* ui, any ctx) @local
 {
 	Element* host        = anycast(ctx, Element)!!;
 	ConfirmDialog* self  = host.widget_as(ConfirmDialog);
-	DialogStyle s        = self.style.resolved();
-	ConfirmButtonStyle b = self.buttons.resolved();
+	DialogStyle s        = self.style.resolved_for(host);
+	ConfirmButtonStyle b = self.buttons.resolved_for(host);
 	return self.question.content(ui, s, b.gap, ui.@node(
 		(Row) { .size = { CONFIRM_TEXT_W, 0 }, .main_align = END, .gap = b.gap },
 		ui.@node(confirm_button(ui, self.decline_text(), false, b, s.font)),

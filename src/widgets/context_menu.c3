@@ -192,7 +192,7 @@ fn Element* ContextMenu.build(&self, Element* elem) @dynamic
 	elem.raised = self.open;
 	if (!self.open) return ui.@node((Stack) { });
 
-	MenuStyle s = self.style.resolved();
+	MenuStyle s = self.style.resolved_for(elem);
 	float w = self.width > 0 ? self.width : CONTEXT_MENU_WIDTH;
 	return @subtree(ui)
 	{
@@ -468,7 +468,7 @@ fn bool ContextMenuList.on_mouse(&self, Element* elem, MouseEvent event) @dynami
 			}
 			return false;
 		case SCROLL:
-			self.scroll = math::clamp(self.scroll - event.scroll * menu.style.resolved().item_height,
+			self.scroll = math::clamp(self.scroll - event.scroll * menu.style.resolved_for(self.host).item_height,
 				0.0f, math::max(self.content_height(menu) - elem.size.y, 0.0f));
 			elem.request_paint();
 			return true;

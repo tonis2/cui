@@ -81,6 +81,19 @@ fn StepsStyle StepsStyle.resolved(self)
 	return self.height > 0 ? self : DEFAULT_STEPS_STYLE;
 }
 
+<*
+ Returns this style when `height > 0`, otherwise the watched `Theme` style or
+ `DEFAULT_STEPS_STYLE`.
+
+ @param elem : `The element querying the style.`
+*>
+fn StepsStyle StepsStyle.resolved_for(self, Element* elem)
+{
+	if (self.height > 0) return self;
+	if (try theme = theme_of(elem)) return theme.steps_style();
+	return DEFAULT_STEPS_STYLE;
+}
+
 struct Steps (Widget)
 {
 	inline CellPress press;
@@ -117,7 +130,7 @@ fn float Steps.row_width(&self, Ui* ui, StepsStyle s)
 *>
 fn sz Steps.index_at(&self, Element* elem, float x)
 {
-	StepsStyle s = self.style.resolved();
+	StepsStyle s = self.style.resolved_for(elem);
 	float left   = 0;
 	foreach (usz i, step : self.steps)
 	{
@@ -134,7 +147,7 @@ fn sz Steps.index_at(&self, Element* elem, float x)
 *>
 fn float Steps.step_left(&self, Element* elem, sz index)
 {
-	StepsStyle s = self.style.resolved();
+	StepsStyle s = self.style.resolved_for(elem);
 	float left   = 0;
 	foreach (usz i, step : self.steps)
 	{
@@ -146,7 +159,7 @@ fn float Steps.step_left(&self, Element* elem, sz index)
 
 fn Vec2 Steps.layout(&self, Element* elem, Constraints constraints) @dynamic
 {
-	StepsStyle s = self.style.resolved();
+	StepsStyle s = self.style.resolved_for(elem);
 	self.compact = false;
 	float width = self.row_width(elem.ui, s);
 	if (width > constraints.max.x)
@@ -176,7 +189,7 @@ fn void paint_step_icon(Painter* painter, Vec2 center, StepState state, StepsSty
 
 fn void Steps.paint(&self, Element* elem, Painter* painter) @dynamic
 {
-	StepsStyle s = self.style.resolved();
+	StepsStyle s = self.style.resolved_for(elem);
 	float h      = elem.size.y;
 	float left   = 0;
 	foreach (usz i, step : self.steps)

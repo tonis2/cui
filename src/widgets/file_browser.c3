@@ -79,6 +79,19 @@ fn FileBrowserStyle FileBrowserStyle.resolved(self)
 }
 
 <*
+ Returns this style when `row_height != 0`, otherwise the watched `Theme` style
+ or `DEFAULT_FILE_BROWSER_STYLE`.
+
+ @param elem : `The element querying the style.`
+*>
+fn FileBrowserStyle FileBrowserStyle.resolved_for(self, Element* elem)
+{
+	if (self.row_height != 0.0f) return self;
+	if (try theme = theme_of(elem)) return theme.file_browser_style();
+	return DEFAULT_FILE_BROWSER_STYLE;
+}
+
+<*
  One row of the listing. `name` is owned by the browser and freed on the next
  rescan; `size` is meaningless for a directory and is not drawn for one.
 *>
@@ -365,7 +378,7 @@ fn void FileBrowser.activate(&self, Element* elem, int row)
 
 fn Vec2 FileBrowser.layout(&self, Element* elem, Constraints constraints) @dynamic
 {
-	FileBrowserStyle style = self.style.resolved();
+	FileBrowserStyle style = self.style.resolved_for(elem);
 	// An empty folder keeps room under its rows for the note that says so.
 	float note = self.count() == 0 ? EMPTY_NOTE_ROWS * style.row_height : 0.0f;
 	return constraints.constrain({ constraints.max.x, (float)self.rows() * style.row_height + note });
@@ -376,7 +389,7 @@ const float EMPTY_NOTE_ROWS @private = 3.0;
 
 fn void FileBrowser.paint(&self, Element* elem, Painter* painter) @dynamic
 {
-	FileBrowserStyle style = self.style.resolved();
+	FileBrowserStyle style = self.style.resolved_for(elem);
 	float width = elem.size.x;
 
 	char[32] buffer;
@@ -566,7 +579,7 @@ fn void paint_up_icon(Painter* painter, Vec2 center, float size, Color color) @p
  Which row a point is in, or -1 for none. Shared by paint's hover highlight and
  `on_mouse`, so the two cannot disagree about where a row starts.
 *>
-fn int FileBrowser.row_at(&self, Element* elem, Vec2 pos) => fixed_row_at(elem, pos, self.style.resolved().row_height, self.rows());
+fn int FileBrowser.row_at(&self, Element* elem, Vec2 pos) => fixed_row_at(elem, pos, self.style.resolved_for(elem).row_height, self.rows());
 
 fn bool FileBrowser.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 {

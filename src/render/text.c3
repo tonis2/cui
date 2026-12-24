@@ -244,6 +244,10 @@ struct TextStyle
 	FontId font; // from Ui.load_font; 0 = the first loaded font
 	float size; // em size in px; 0 uses DEFAULT_TEXT_SIZE
 	Color color; // text color — the zero default is fully transparent
+	float outline_width; // SDF outline thickness in px; 0 = none
+	Color outline_color; // SDF outline color
+	Vec2 shadow_offset; // drop shadow offset in px
+	Color shadow_color; // drop shadow color; alpha 0 = none
 }
 
 <*
@@ -253,7 +257,7 @@ struct TextStyle
 
  @param pos : `Top-left of the line box, local to the element.`
  @param str : `UTF-8 text; control characters render as missing glyphs.`
- @param style : `Font, em size and color.`
+ @param style : `Font, em size, color, and optional outline/shadow.`
  @return `The size of the emitted run, as TextSystem.measure reports it.`
 *>
 fn Vec2 Painter.text(&self, Vec2 pos, String str, TextStyle style = { })
@@ -268,6 +272,52 @@ fn Vec2 Painter.text(&self, Vec2 pos, String str, TextStyle style = { })
 	float glyph_scale = size / TEXT_BAKE_PX; // bake px -> px
 	font::VMetrics vm = f.vmetrics();
 	float baseline    = pos.y + (float)vm.ascent * scale;
+
+	float outline_sd = 0.0f;
+	if (style.outline_width > 0.0f && ((Vec4)style.outline_color).w > 0.0f)
+	{
+		outline_sd = math::min((style.outline_width * TEXT_BAKE_PX) / (size * 2.0f * TEXT_SPREAD), 0.45f);
+	}
+	bool has_shadow = ((Vec4)style.shadow_color).w > 0.0f;
+
+	// Emit the shadow pass before foreground glyphs so later shadows never cover earlier glyphs.
+	if (has_shadow)
+	{
+		long pen_units  = 0;
+		uint prev_glyph = 0;
+		bool first      = true;
+		usz i           = 0;
+		while (i < str.len)
+		{
+			uint glyph = f.glyph_index(decode_rune(str, &i));
+			if (!first) pen_units += f.kerning(prev_glyph, glyph);
+
+			GlyphSlot slot = text.glyph(style.font, glyph);
+			if (slot.has_bitmap)
+			{
+				float pen_x = pos.x + (float)pen_units * scale;
+				self.element.local_drawings.push(
+					{
+						.kind = DrawingKind.GLYPH,
+						.texture = (int)text.texture,
+						.border_width = outline_sd,
+						.size = { slot.width * glyph_scale, slot.height * glyph_scale },
+						.corner = {
+							pen_x + slot.bearing_x * glyph_scale + style.shadow_offset.x,
+							baseline - slot.bearing_y * glyph_scale + style.shadow_offset.y,
+						},
+						.params = slot.uv,
+						.color = (Vec4)style.shadow_color,
+						.border_color = (Vec4)style.shadow_color,
+					}
+				);
+			}
+
+			pen_units += f.hmetrics(glyph).advance;
+			prev_glyph = glyph;
+			first = false;
+		}
+	}
 
 	long pen_units  = 0;
 	uint prev_glyph = 0;
@@ -286,10 +336,12 @@ fn Vec2 Painter.text(&self, Vec2 pos, String str, TextStyle style = { })
 				{
 					.kind = DrawingKind.GLYPH,
 					.texture = (int)text.texture,
+					.border_width = outline_sd,
 					.size = { slot.width * glyph_scale, slot.height * glyph_scale },
 					.corner = { pen_x + slot.bearing_x * glyph_scale, baseline - slot.bearing_y * glyph_scale },
 					.params = slot.uv,
 					.color = (Vec4)style.color,
+					.border_color = (Vec4)style.outline_color,
 				}
 			);
 		}

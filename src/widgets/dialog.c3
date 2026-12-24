@@ -76,6 +76,19 @@ fn DialogStyle DialogStyle.resolved(self)
 	return self.title_height > 0 ? self : DEFAULT_DIALOG_STYLE;
 }
 
+<*
+ Returns this style when `title_height > 0`, otherwise the watched `Theme`
+ style or `DEFAULT_DIALOG_STYLE`.
+
+ @param elem : `The element querying the style.`
+*>
+fn DialogStyle DialogStyle.resolved_for(self, Element* elem)
+{
+	if (self.title_height > 0) return self;
+	if (try theme = theme_of(elem)) return theme.dialog_style();
+	return DEFAULT_DIALOG_STYLE;
+}
+
 // The close button is square and this is its side, in pixels. Not in the style:
 // it is sized against the title bar it sits in, not against the app's taste.
 const float DIALOG_CLOSE_SIZE = 18.0;
@@ -199,7 +212,7 @@ fn Element* Dialog.build(&self, Element* elem) @dynamic
 	// paints nothing and cannot be hit once `layout` has sized it to zero.
 	if (!self.open) return ui.@node((Stack) { });
 
-	DialogStyle s = self.style.resolved();
+	DialogStyle s = self.style.resolved_for(elem);
 
 	// Borrowed content wins over both builders: an element that already exists is
 	// the answer to what this panel holds, and building a second one beside it
@@ -285,7 +298,7 @@ fn Vec2 Dialog.layout(&self, Element* elem, Constraints constraints) @dynamic
 fn void Dialog.paint(&self, Element* elem, Painter* painter) @dynamic
 {
 	if (!self.open || !self.modal || self.popup) return;
-	painter.rect({ 0, 0 }, elem.size, { .color = self.style.resolved().scrim_color });
+	painter.rect({ 0, 0 }, elem.size, { .color = self.style.resolved_for(elem).scrim_color });
 }
 
 <*

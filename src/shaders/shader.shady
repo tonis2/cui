@@ -26,9 +26,11 @@ struct Drawing @address
     float4 border_color;
 
     uint clip_id;           // index into Push.clips; 0 = unclipped
-    uint reserved0;
-    uint reserved1;
-    uint reserved2;
+    uint flags;             // FLAG_GRADIENT_* mode for RECT/ELLIPSE
+    float aux0;             // linear gradient dir.x or radial center.x
+    float aux1;             // linear gradient dir.y or radial center.y
+
+    float4 extra;           // UV sub-rect when textured, or gradient end color
 }
 
 // Drawing kinds — must match cui::DrawingKind in render/canvas.c3.
@@ -38,6 +40,10 @@ const uint KIND_LINE = 2u;
 const uint KIND_ARC = 3u;
 const uint KIND_SHADOW = 4u;
 const uint KIND_GLYPH = 5u;
+
+// Drawing flags — must match cui::DrawingFlags in render/canvas.c3.
+const uint FLAG_GRADIENT_LINEAR = 1u;
+const uint FLAG_GRADIENT_RADIAL = 2u;
 
 const float TAU = 6.28318530718;
 
@@ -243,6 +249,21 @@ fn float4 fragment_main(VertexOutput input) @fragment(fragmentMain)
         float2 uv = item.params.xy + input.tex_pos * (item.params.zw - item.params.xy);
         float sd = textures[item.tex_id - 1].sample(uv).r;
         float band = max(fwidth(sd), 1e-4);
+        if (item.border_width > 0.0)
+        {
+            float edge = max(0.5 - item.border_width, band);
+            float outer_alpha = smoothstep(edge - band, edge + band, sd);
+            float fill_mix = smoothstep(0.5 - band, 0.5 + band, sd);
+            float fa = item.color.a * fill_mix;
+            float oa = item.border_color.a * max(outer_alpha - fill_mix, 0.0);
+            float out_a = fa + oa;
+            float4 blended = (out_a > 1e-5)
+                ? (item.color * fa + item.border_color * oa) / out_a
+                : float4(0.0);
+            float4 text = float4(blended.x, blended.y, blended.z, out_a);
+            text.a *= clip_factor(item, input.tex_pos, input.screen_pos, aa);
+            return text;
+        }
         float4 text = item.color;
         text.a *= smoothstep(0.5 - band, 0.5 + band, sd);
         text.a *= clip_factor(item, input.tex_pos, input.screen_pos, aa);
@@ -258,7 +279,28 @@ fn float4 fragment_main(VertexOutput input) @fragment(fragmentMain)
         float2 radii = item.params.xy;
         dist = sd_ellipse(p, radii);
         border = item.border_width;
-        if (item.tex_id > 0) fill = textures[item.tex_id - 1].sample(p / (radii * 2.0) + 0.5);
+        if (item.tex_id > 0)
+        {
+            float2 local_uv = clamp(p / (radii * 2.0) + 0.5, float2(0.0), float2(1.0));
+            float4 uv_rect = (item.extra.z > item.extra.x || item.extra.w > item.extra.y)
+                ? item.extra
+                : float4(0.0, 0.0, 1.0, 1.0);
+            float2 sample_uv = lerp(uv_rect.xy, uv_rect.zw, local_uv);
+            fill = textures[item.tex_id - 1].sample(sample_uv) * item.color;
+        }
+        else if (item.flags == FLAG_GRADIENT_LINEAR)
+        {
+            float2 dir = float2(item.aux0, item.aux1);
+            float span = max(abs(dir.x) + abs(dir.y), 1e-4);
+            float t = clamp(dot(input.tex_pos - 0.5, dir) / span + 0.5, 0.0, 1.0);
+            fill = lerp(item.color, item.extra, t);
+        }
+        else if (item.flags == FLAG_GRADIENT_RADIAL)
+        {
+            float2 center = float2(item.aux0, item.aux1);
+            float t = clamp(length((input.tex_pos - center) * 2.0), 0.0, 1.0);
+            fill = lerp(item.color, item.extra, t);
+        }
     }
     else if (item.kind == KIND_LINE)
     {
@@ -272,7 +314,27 @@ fn float4 fragment_main(VertexOutput input) @fragment(fragmentMain)
     {
         dist = sd_round_box(p, half_size, item.params);
         border = item.border_width;
-        if (item.tex_id > 0) fill = textures[item.tex_id - 1].sample(input.tex_pos);
+        if (item.tex_id > 0)
+        {
+            float4 uv_rect = (item.extra.z > item.extra.x || item.extra.w > item.extra.y)
+                ? item.extra
+                : float4(0.0, 0.0, 1.0, 1.0);
+            float2 sample_uv = lerp(uv_rect.xy, uv_rect.zw, input.tex_pos);
+            fill = textures[item.tex_id - 1].sample(sample_uv) * item.color;
+        }
+        else if (item.flags == FLAG_GRADIENT_LINEAR)
+        {
+            float2 dir = float2(item.aux0, item.aux1);
+            float span = max(abs(dir.x) + abs(dir.y), 1e-4);
+            float t = clamp(dot(input.tex_pos - 0.5, dir) / span + 0.5, 0.0, 1.0);
+            fill = lerp(item.color, item.extra, t);
+        }
+        else if (item.flags == FLAG_GRADIENT_RADIAL)
+        {
+            float2 center = float2(item.aux0, item.aux1);
+            float t = clamp(length((input.tex_pos - center) * 2.0), 0.0, 1.0);
+            fill = lerp(item.color, item.extra, t);
+        }
     }
 
     // Border drawn inside the shape edge; both edges get the AA band.

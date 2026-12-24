@@ -48,6 +48,19 @@ fn DisclosureStyle DisclosureStyle.resolved(self)
 	return self.header_height > 0 ? self : DEFAULT_DISCLOSURE_STYLE;
 }
 
+<*
+ Returns this style when `header_height > 0`, otherwise the watched `Theme`
+ style or `DEFAULT_DISCLOSURE_STYLE`.
+
+ @param elem : `The element querying the style.`
+*>
+fn DisclosureStyle DisclosureStyle.resolved_for(self, Element* elem)
+{
+	if (self.header_height > 0) return self;
+	if (try theme = theme_of(elem)) return theme.disclosure_style();
+	return DEFAULT_DISCLOSURE_STYLE;
+}
+
 struct Disclosure (Widget)
 {
 	String label;
@@ -61,7 +74,7 @@ struct Disclosure (Widget)
 
 fn Vec2 Disclosure.layout(&self, Element* elem, Constraints constraints) @dynamic
 {
-	DisclosureStyle style = self.style.resolved();
+	DisclosureStyle style = self.style.resolved_for(elem);
 	float width           = self.width > 0 ? self.width : constraints.max.x;
 	width = math::clamp(width, constraints.min.x, constraints.max.x);
 	float inner_width = math::max(width - style.padding * 2.0f, 0.0f);
@@ -90,7 +103,7 @@ fn Vec2 Disclosure.layout(&self, Element* elem, Constraints constraints) @dynami
 
 fn void Disclosure.paint(&self, Element* elem, Painter* painter) @dynamic
 {
-	DisclosureStyle style = self.style.resolved();
+	DisclosureStyle style = self.style.resolved_for(elem);
 	painter.rect(
 		{ 0, 0 },
 		elem.size,
@@ -138,7 +151,7 @@ fn void Disclosure.on_hover(&self, Element* elem, bool entered) @dynamic
 
 fn bool Disclosure.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 {
-	DisclosureStyle style = self.style.resolved();
+	DisclosureStyle style = self.style.resolved_for(elem);
 	bool in_header        = event.pos.x >= 0 && event.pos.x < elem.size.x && event.pos.y >= 0
 		&& event.pos.y < style.header_height;
 

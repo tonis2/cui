@@ -115,6 +115,19 @@ fn TreeStyle TreeStyle.resolved(self)
 }
 
 <*
+ Returns this style when `row_height != 0`, otherwise the watched `Theme` style
+ or `DEFAULT_TREE_STYLE`.
+
+ @param elem : `The element querying the style.`
+*>
+fn TreeStyle TreeStyle.resolved_for(self, Element* elem)
+{
+	if (self.row_height != 0.0f) return self;
+	if (try theme = theme_of(elem)) return theme.tree_style();
+	return DEFAULT_TREE_STYLE;
+}
+
+<*
  One row.
 
  `label` and `trailing` are borrowed and must outlive the widget. `trailing` is
@@ -224,7 +237,7 @@ struct Tree (Widget)
 *>
 fn Vec2 Tree.layout(&self, Element* elem, Constraints constraints) @dynamic
 {
-	TreeStyle style = self.style.resolved();
+	TreeStyle style = self.style.resolved_for(elem);
 	return constraints.constrain({ constraints.max.x, (float)self.rows.len * style.row_height });
 }
 
@@ -234,7 +247,7 @@ fn Vec2 Tree.layout(&self, Element* elem, Constraints constraints) @dynamic
  Shared by paint's hover highlight and `on_mouse`, so the two cannot disagree
  about where a row starts.
 *>
-fn int Tree.row_at(&self, Element* elem, Vec2 pos) => fixed_row_at(elem, pos, self.style.resolved().row_height, self.rows.len);
+fn int Tree.row_at(&self, Element* elem, Vec2 pos) => fixed_row_at(elem, pos, self.style.resolved_for(elem).row_height, self.rows.len);
 
 <*
  The row a point is in, for rows of one height, or -1. Tree and FileBrowser.
@@ -392,7 +405,7 @@ fn void paint_chevron(Painter* painter, Vec2 center, float size, bool open, Colo
 
 fn void Tree.paint(&self, Element* elem, Painter* painter) @dynamic
 {
-	TreeStyle style = self.style.resolved();
+	TreeStyle style = self.style.resolved_for(elem);
 	usz columns     = self.toggle_columns();
 	float right     = elem.size.x - style.padding - (float)columns * style.toggle_width;
 
@@ -494,7 +507,7 @@ fn void Tree.paint(&self, Element* elem, Painter* painter) @dynamic
 
 fn bool Tree.on_mouse(&self, Element* elem, MouseEvent event) @dynamic
 {
-	TreeStyle style = self.style.resolved();
+	TreeStyle style = self.style.resolved_for(elem);
 
 	switch (event.kind)
 	{

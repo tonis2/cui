@@ -192,7 +192,17 @@ struct Watch
  asserts rather than silently dropping a dependency, which would show up as a
  stale pane long after the call that caused it.
 *>
-const usz MAX_WATCHES = 4;
+const usz MAX_WATCHES = 8;
+
+<*
+ Opacity multiplier applied once at the root of a disabled subtree.
+*>
+const float DISABLED_OPACITY = 0.45f;
+
+<*
+ Excuse raised by `Element.data_as` when `user_data` is unset or holds a different type.
+*>
+excuse BAD_USER_DATA;
 
 <*
  Linear RGBA, 0..1 per channel. Alpha 0 also means "unset" wherever a style
@@ -318,6 +328,8 @@ struct Element
 	String id; // optional app-chosen name; find_id / get_widget_id
 	// resolve it. Empty = unkeyed. Borrowed — the string
 	// must outlive the element (a literal is ideal).
+	usz tag; // optional app-chosen index/code for shared callbacks
+	any user_data; // optional borrowed app payload for shared callbacks
 	Element* parent;
 	List{Element*} children;
 
@@ -377,6 +389,12 @@ struct Element
 	// `Element.set_hidden` so hover, capture, and focus leave the subtree and
 	// the next flush re-emits without requiring a size change.
 	bool hidden;
+
+	// Subtree opacity multiplier in [0, 1]; initialized to 1.0 in alloc_element.
+	float opacity;
+
+	// Blocks input and dims this element and its descendants once via DISABLED_OPACITY.
+	bool disabled;
 
 	// Paints — and is hit-tested — after its siblings, whatever order it was
 	// built in. An open dropdown is the whole reason: a popup is a child of the
@@ -960,6 +978,118 @@ fn Element* Element.with_id(&self, String id)
 {
 	self.id = id;
 	return self;
+}
+
+<*
+ Stamps an app-chosen numeric tag onto an element (e.g. a list or slot index)
+ for shared callbacks.
+
+ @param tag : `The index or code to attach.`
+ @return `The same element, for chaining.`
+*>
+fn Element* Element.with_tag(&self, usz tag)
+{
+	self.tag = tag;
+	return self;
+}
+
+<*
+ Attaches a borrowed app payload to an element for shared callbacks.
+
+ @param data : `Borrowed pointer converted to any; must outlive the element.`
+ @return `The same element, for chaining.`
+*>
+fn Element* Element.with_data(&self, any data)
+{
+	self.user_data = data;
+	return self;
+}
+
+<*
+ Recovers the typed pointer attached with `with_data`.
+
+ @param $Type : `The expected payload type itself, not its pointer.`
+ @return `Pointer to the payload.`
+ @return? BAD_USER_DATA : `The element has no user_data or holds another type.`
+*>
+macro Element.data_as(&self, $Type)
+{
+	if (try $Type* hit = anycast(self.user_data, $Type)) return hit;
+	return BAD_USER_DATA~;
+}
+
+<*
+ Sets initial subtree opacity in [0, 1] and returns the element for chaining.
+
+ @param opacity : `Multiplier clamped to [0, 1].`
+ @return `The same element, for chaining.`
+*>
+fn Element* Element.with_opacity(&self, float opacity)
+{
+	self.opacity = math::clamp(opacity, 0.0f, 1.0f);
+	return self;
+}
+
+<*
+ Updates subtree opacity in [0, 1] and schedules a re-emit without relayout or repaint.
+
+ @param opacity : `Multiplier clamped to [0, 1].`
+*>
+fn void Element.set_opacity(&self, float opacity)
+{
+	float clamped = math::clamp(opacity, 0.0f, 1.0f);
+	if (self.opacity == clamped) return;
+	self.opacity = clamped;
+	if (self.ui != null) self.ui.request_frame_paint();
+}
+
+<*
+ Marks the element initially disabled or enabled and returns it for chaining.
+
+ @param disabled : `True to disable this element and its subtree.`
+ @return `The same element, for chaining.`
+*>
+fn Element* Element.with_disabled(&self, bool disabled)
+{
+	self.disabled = disabled;
+	return self;
+}
+
+<*
+ Enables or disables this element and its entire subtree. Disabling notifies an
+ active hovered widget inside it with `on_hover(false)`, clears capture/focus
+ inside it, and schedules a re-emit.
+
+ @param disabled : `True to disable the subtree, false to re-enable it.`
+*>
+fn void Element.set_disabled(&self, bool disabled)
+{
+	if (self.disabled == disabled) return;
+	self.disabled = disabled;
+	if (disabled && self.ui != null)
+	{
+		Element* hovered = self.ui.hovered;
+		if (hovered != null && self.holds(hovered) && &hovered.widget.on_hover)
+		{
+			hovered.widget.on_hover(hovered, false);
+		}
+		self.ui.forget(self);
+	}
+	if (self.ui != null) self.ui.request_frame_paint();
+}
+
+<*
+ Whether this element or any ancestor is disabled.
+
+ @return `True when disabled directly or inherited from an ancestor.`
+*>
+fn bool Element.is_disabled(&self)
+{
+	for (Element* e = self; e != null; e = e.parent)
+	{
+		if (e.disabled) return true;
+	}
+	return false;
 }
 
 <*
@@ -1606,6 +1736,7 @@ fn Element* Ui.alloc_element(&self)
 	element.children.init(mem, 0);
 	element.slots.init(mem, 0);
 	element.local_drawings.init(mem, 0);
+	element.opacity = 1.0f;
 	return element;
 }
 
@@ -1777,7 +1908,7 @@ fn void Element.set_hidden(&self, bool hidden)
 	if (self.hidden == hidden) return;
 	self.hidden = hidden;
 	if (hidden && self.ui != null) self.ui.forget(self);
-	if (self.ui != null) self.ui.paint_pending = true;
+	if (self.ui != null) self.ui.request_frame_paint();
 }
 
 <*
@@ -2074,7 +2205,7 @@ fn Vec2 Ui.layout_element(&self, Element* element, Constraints constraints)
  @param inherited_slot : `The transform palette slot in force, 0 = identity.`
  @param inherited_clip : `The clip entry in force, 0 = unclipped.`
 *>
-fn void Ui.emit(&self, Element* element, Vec2 origin, uint inherited_slot, uint inherited_clip)
+fn void Ui.emit(&self, Element* element, Vec2 origin, uint inherited_slot, uint inherited_clip, float inherited_opacity = 1.0f, bool inherited_disabled = false)
 {
 	if (element.hidden)
 	{
@@ -2143,13 +2274,26 @@ fn void Ui.emit(&self, Element* element, Vec2 origin, uint inherited_slot, uint 
 		element.dirty.paint = false;
 	}
 
+	bool disabled = inherited_disabled || element.disabled;
+	float opacity = inherited_opacity * element.opacity;
+	if (element.disabled && !inherited_disabled) opacity *= DISABLED_OPACITY;
+
 	element.first_drawing = self.canvas.drawings.len();
-	foreach (drawing : element.local_drawings)
+	if (opacity > 0.0f)
 	{
-		drawing.corner += absolute;
-		drawing.transform_id = own_slot;
-		drawing.clip_id = clip;
-		self.canvas.drawings.push(drawing);
+		foreach (drawing : element.local_drawings)
+		{
+			drawing.corner += absolute;
+			drawing.transform_id = own_slot;
+			drawing.clip_id = clip;
+			if (opacity < 1.0f)
+			{
+				drawing.color.w *= opacity;
+				drawing.border_color.w *= opacity;
+				if (drawing.flags != DrawingFlags.NONE) drawing.extra.w *= opacity;
+			}
+			self.canvas.drawings.push(drawing);
+		}
 	}
 	element.drawing_count = self.canvas.drawings.len() - element.first_drawing;
 
@@ -2163,13 +2307,13 @@ fn void Ui.emit(&self, Element* element, Vec2 origin, uint inherited_slot, uint 
 			raised = true;
 			continue;
 		}
-		self.emit(child, absolute, slot, clip);
+		self.emit(child, absolute, slot, clip, opacity, disabled);
 	}
 	if (raised)
 	{
 		foreach (child : element.children)
 		{
-			if (child.raise_path) self.emit(child, absolute, slot, clip);
+			if (child.raise_path) self.emit(child, absolute, slot, clip, opacity, disabled);
 		}
 	}
 }
@@ -2221,11 +2365,12 @@ fn bool vec2_eq(Vec2 a, Vec2 b) => a.x == b.x && a.y == b.y;
 *>
 struct RectStyle
 {
-	Color color;
+	Color color; // tint multiplier when textured; zero alpha defaults to WHITE
 	Color border_color;
 	float border_width; // px, inside the edge
 	Vec4 border_radius; // per-corner px {TL, TR, BR, BL}
 	Texture texture; // from Renderer.load_image; default = untextured
+	Vec4 uv; // optional atlas sub-rect {u0, v0, u1, v1}; zero = full texture
 }
 
 <*
@@ -2234,10 +2379,27 @@ struct RectStyle
 *>
 struct CircleStyle
 {
-	Color color;
+	Color color; // tint multiplier when textured; zero alpha defaults to WHITE
 	Color border_color;
 	float border_width; // px, inside the edge
 	Texture texture; // sampled across the shape's bounding box
+	Vec4 uv; // optional atlas sub-rect {u0, v0, u1, v1}; zero = full texture
+}
+
+<*
+ Style for `Painter.nine_slice`: border insets in texture pixels around a
+ stretchable center.
+*>
+struct NineSliceStyle
+{
+	Texture texture;
+	Vec2 tex_size; // texture pixel dimensions used to convert border insets to UVs
+	Vec4 uv; // optional atlas sub-rect {u0, v0, u1, v1}; zero = full texture
+	float left; // left border width in px
+	float top; // top border height in px
+	float right; // right border width in px
+	float bottom; // bottom border height in px
+	Color tint; // zero alpha defaults to WHITE
 }
 
 <*
@@ -2263,6 +2425,8 @@ struct Painter
 *>
 fn void Painter.rect(&self, Vec2 pos, Vec2 size, RectStyle style = { })
 {
+	Vec4 color = (Vec4)style.color;
+	if (style.texture != NO_TEXTURE && color.w == 0.0f) color = (Vec4)WHITE;
 	self.element.local_drawings.push(
 		{
 			.kind = DrawingKind.RECT,
@@ -2271,10 +2435,171 @@ fn void Painter.rect(&self, Vec2 pos, Vec2 size, RectStyle style = { })
 			.size = size,
 			.corner = pos,
 			.params = style.border_radius,
-			.color = (Vec4)style.color,
+			.color = color,
 			.border_color = (Vec4)style.border_color,
+			.extra = style.uv,
 		}
 	);
+}
+
+<*
+ A (rounded) rectangle filled with a 2-stop linear gradient.
+
+ @param pos : `Top-left corner, local to the element.`
+ @param size : `Width and height in pixels.`
+ @param from : `Start color.`
+ @param to : `End color.`
+ @param angle : `Gradient direction in radians (0 = +x, HALF_PI = +y down).`
+ @param border_radius : `Per-corner radii {TL, TR, BR, BL}.`
+ @param border_color : `Optional border color.`
+ @param border_width : `Optional border width in px.`
+ @require size.x >= 0 && size.y >= 0 : `A rect cannot have a negative size.`
+*>
+fn void Painter.linear_gradient(
+	&self,
+	Vec2 pos,
+	Vec2 size,
+	Color from,
+	Color to,
+	float angle = (float)math::HALF_PI,
+	Vec4 border_radius = { },
+	Color border_color = { },
+	float border_width = 0.0f
+)
+{
+	self.element.local_drawings.push(
+		{
+			.kind = DrawingKind.RECT,
+			.border_width = border_width,
+			.size = size,
+			.corner = pos,
+			.params = border_radius,
+			.color = (Vec4)from,
+			.border_color = (Vec4)border_color,
+			.flags = DrawingFlags.GRADIENT_LINEAR,
+			.aux0 = math::cos(angle),
+			.aux1 = math::sin(angle),
+			.extra = (Vec4)to,
+		}
+	);
+}
+
+<*
+ A (rounded) rectangle filled with a 2-stop radial gradient.
+
+ @param pos : `Top-left corner, local to the element.`
+ @param size : `Width and height in pixels.`
+ @param inner : `Color at the center.`
+ @param outer : `Color at the radius edge.`
+ @param center : `Normalized center within the rect ({0.5, 0.5} = middle).`
+ @param border_radius : `Per-corner radii {TL, TR, BR, BL}.`
+ @param border_color : `Optional border color.`
+ @param border_width : `Optional border width in px.`
+ @require size.x >= 0 && size.y >= 0 : `A rect cannot have a negative size.`
+*>
+fn void Painter.radial_gradient(
+	&self,
+	Vec2 pos,
+	Vec2 size,
+	Color inner,
+	Color outer,
+	Vec2 center = { 0.5f, 0.5f },
+	Vec4 border_radius = { },
+	Color border_color = { },
+	float border_width = 0.0f
+)
+{
+	self.element.local_drawings.push(
+		{
+			.kind = DrawingKind.RECT,
+			.border_width = border_width,
+			.size = size,
+			.corner = pos,
+			.params = border_radius,
+			.color = (Vec4)inner,
+			.border_color = (Vec4)border_color,
+			.flags = DrawingFlags.GRADIENT_RADIAL,
+			.aux0 = center.x,
+			.aux1 = center.y,
+			.extra = (Vec4)outer,
+		}
+	);
+}
+
+<*
+ A 9-slice textured panel that keeps corners unstretched while tiling/stretching edges and center.
+
+ @param pos : `Top-left corner, local to the element.`
+ @param size : `Target width and height in pixels.`
+ @param style : `Texture, pixel dimensions, optional UV sub-rect, border insets, and tint.`
+*>
+fn void Painter.nine_slice(&self, Vec2 pos, Vec2 size, NineSliceStyle style)
+{
+	if (style.texture == NO_TEXTURE || size.x <= 0.0f || size.y <= 0.0f) return;
+
+	Vec4 uv_rect = (style.uv.z > style.uv.x || style.uv.w > style.uv.y)
+		? style.uv
+		: (Vec4){ 0.0f, 0.0f, 1.0f, 1.0f };
+	float tex_w = style.tex_size.x > 0.0f ? style.tex_size.x : 1.0f;
+	float tex_h = style.tex_size.y > 0.0f ? style.tex_size.y : 1.0f;
+
+	float sl = math::max(style.left, 0.0f);
+	float st = math::max(style.top, 0.0f);
+	float sr = math::max(style.right, 0.0f);
+	float sb = math::max(style.bottom, 0.0f);
+
+	float dl = sl;
+	float dr = sr;
+	float dt = st;
+	float db = sb;
+	if (dl + dr > size.x && dl + dr > 0.0f)
+	{
+		float sx = size.x / (dl + dr);
+		dl *= sx;
+		dr *= sx;
+	}
+	if (dt + db > size.y && dt + db > 0.0f)
+	{
+		float sy = size.y / (dt + db);
+		dt *= sy;
+		db *= sy;
+	}
+
+	float[4] xs = { pos.x, pos.x + dl, pos.x + size.x - dr, pos.x + size.x };
+	float[4] ys = { pos.y, pos.y + dt, pos.y + size.y - db, pos.y + size.y };
+	float[4] us = {
+		uv_rect.x,
+		math::min(uv_rect.x + sl / tex_w, uv_rect.z),
+		math::max(uv_rect.z - sr / tex_w, uv_rect.x),
+		uv_rect.z,
+	};
+	float[4] vs = {
+		uv_rect.y,
+		math::min(uv_rect.y + st / tex_h, uv_rect.w),
+		math::max(uv_rect.w - sb / tex_h, uv_rect.y),
+		uv_rect.w,
+	};
+	Color tint = ((Vec4)style.tint).w > 0.0f ? style.tint : WHITE;
+
+	for (sz iy = 0; iy < 3; iy++)
+	{
+		float ch = ys[iy + 1] - ys[iy];
+		if (ch <= 0.0f) continue;
+		for (sz ix = 0; ix < 3; ix++)
+		{
+			float cw = xs[ix + 1] - xs[ix];
+			if (cw <= 0.0f) continue;
+			self.rect(
+				{ xs[ix], ys[iy] },
+				{ cw, ch },
+				{
+					.color = tint,
+					.texture = style.texture,
+					.uv = { us[ix], vs[iy], us[ix + 1], vs[iy + 1] },
+				}
+			);
+		}
+	}
 }
 
 <*
@@ -2300,6 +2625,8 @@ fn void Painter.circle(&self, Vec2 center, float radius, CircleStyle style = { }
 *>
 fn void Painter.ellipse(&self, Vec2 center, Vec2 radii, CircleStyle style = { })
 {
+	Vec4 color = (Vec4)style.color;
+	if (style.texture != NO_TEXTURE && color.w == 0.0f) color = (Vec4)WHITE;
 	Vec2 half = radii + 1.0f; // 1px pad so the edge antialiasing isn't clipped
 	self.element.local_drawings.push(
 		{
@@ -2309,8 +2636,9 @@ fn void Painter.ellipse(&self, Vec2 center, Vec2 radii, CircleStyle style = { })
 			.size = half * 2.0f,
 			.corner = center - half,
 			.params = { radii.x, radii.y, 0, 0 },
-			.color = (Vec4)style.color,
+			.color = color,
 			.border_color = (Vec4)style.border_color,
+			.extra = style.uv,
 		}
 	);
 }

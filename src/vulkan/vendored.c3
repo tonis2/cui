@@ -28,6 +28,9 @@ module cui::vulkan;
 import std::os::env;
 import vk;
 
+<* Use the system Vulkan loader and driver instead of vulkan.c3l's bundled macOS binaries (`-D SYSTEM_VULKAN`). *>
+$featdef SYSTEM_VULKAN;
+
 // The SYSTEM_VULKAN feature is the opt-out, for using a Vulkan of your own
 // instead of the one vulkan.c3l ships. Build with `-D SYSTEM_VULKAN` (or add
 // the feature to project.json) and cui stops looking for bundled candidates:

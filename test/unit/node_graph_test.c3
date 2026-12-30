@@ -279,3 +279,109 @@ fn void a_zoomed_graph_is_used_where_it_is_drawn() @test
 	test::eq(body_rec.presses, 1);
 	cui_tests::eq_vec2(body_rec.last_pos, { 12, 8 });
 }
+
+GraphGroup[1] g_groups;
+sz collapsed_node = -1;
+sz group_moved_idx = -1;
+bool group_moved_resize;
+bool group_moved_done;
+Vec2 group_moved_total;
+GraphTarget ctx_target;
+sz ctx_index = -1;
+
+fn void on_collapse(Ui* ui, usz node) => collapsed_node = (sz)node;
+fn void on_group_move(Ui* ui, usz group, Vec2 delta, bool resize, bool done)
+{
+	group_moved_idx = (sz)group;
+	group_moved_resize = resize;
+	group_moved_done = done;
+	group_moved_total += delta;
+	if (resize) { g_groups[group].size += delta; }
+	else { g_groups[group].pos += delta; }
+}
+fn void on_context(Ui* ui, GraphTarget target, sz index, Vec2 plane, Vec2 screen)
+{
+	ctx_target = target;
+	ctx_index = index;
+}
+
+fn void dot_grid_paints_cleanly() @test
+{
+	Ui* ui = cui::new_ui({ 800, 400 });
+	defer ui.free();
+	Element* graph = build_graph(ui);
+	NodeGraph* g = graph.widget_as(NodeGraph);
+	g.style = widgets::DEFAULT_NODE_GRAPH_STYLE;
+	g.style.plane.dots = true;
+	graph.request_paint();
+	ui.flush();
+	test::@check(ui.canvas.drawings.len() > 0, "dot grid painted drawings");
+}
+
+fn void collapsed_node_shrinks_and_toggles_on_chevron() @test
+{
+	Ui* ui = cui::new_ui({ 800, 400 });
+	defer ui.free();
+	collapsed_node = -1;
+	Element* graph = build_graph(ui);
+	NodeGraph* g = graph.widget_as(NodeGraph);
+	g.on_collapse = &on_collapse;
+
+	// Click left chevron of node A at {10, 12}.
+	cui_tests::frame(ui, { 10, 12 }, left: true);
+	cui_tests::frame(ui, { 10, 12 });
+	test::eq(collapsed_node, (sz)0);
+
+	// Collapse node B and confirm card height shrinks to header_height and ports center on it.
+	g_nodes[1].flags.collapsed = true;
+	g.refresh(graph);
+	ui.flush();
+	cui_tests::eq_vec2(g.card_size(1), { 220, 26 });
+	cui_tests::eq_vec2(g.port_pos(1), { 300, 13 });
+	cui_tests::eq_vec2(g.port_pos(2), { 300, 13 });
+}
+
+fn void group_header_move_resize_context_and_body_box() @test
+{
+	Ui* ui = cui::new_ui({ 800, 400 });
+	defer ui.free();
+	group_moved_idx = -1;
+	group_moved_resize = false;
+	group_moved_done = false;
+	group_moved_total = { 0, 0 };
+	ctx_index = -1;
+	g_groups = { { .pos = { 40, 140 }, .size = { 260, 180 }, .title = "Sampling", .color = { 0.3, 0.5, 0.9, 1 } } };
+
+	Element* graph = build_graph(ui);
+	NodeGraph* g = graph.widget_as(NodeGraph);
+	g.groups = &g_groups;
+	g.on_group_move = &on_group_move;
+	g.on_context = &on_context;
+	g.refresh(graph);
+	ui.flush();
+
+	// Header drag moves the group.
+	drag(ui, { 80, 152 }, { 120, 172 });
+	test::eq(group_moved_idx, (sz)0);
+	test::eq(group_moved_resize, false);
+	test::eq(group_moved_done, true);
+	cui_tests::eq_vec2(g_groups[0].pos, { 80, 160 });
+
+	// Bottom-right resize handle resizes the group.
+	group_moved_resize = false;
+	drag(ui, { 340, 340 }, { 380, 360 });
+	test::eq(group_moved_idx, (sz)0);
+	test::eq(group_moved_resize, true);
+	cui_tests::eq_vec2(g_groups[0].size, { 300, 200 });
+
+	// Drag inside group body starts box select rather than moving group.
+	group_moved_idx = -1;
+	drag(ui, { 150, 240 }, { 220, 290 });
+	test::eq(group_moved_idx, (sz)-1);
+
+	// Right-click on group header reports GraphTarget.GROUP.
+	cui_tests::frame(ui, { 120, 172 }, right: true);
+	cui_tests::frame(ui, { 120, 172 });
+	test::eq(ctx_target, GraphTarget.GROUP);
+	test::eq(ctx_index, (sz)0);
+}

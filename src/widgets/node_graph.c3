@@ -58,6 +58,19 @@ struct NodeFlags
 	bool error;
 	bool running;
 	bool muted;
+	bool collapsed;
+}
+
+<*
+ A labelled backdrop frame drawn behind wires and nodes.
+*>
+struct GraphGroup
+{
+	Vec2 pos; // top-left, plane units
+	Vec2 size; // width and height, plane units
+	String title; // borrowed
+	Color color; // zero alpha = the style's selected colour
+	bool selected;
 }
 
 <*
@@ -117,6 +130,7 @@ enum GraphTarget : char
 	NODE,
 	PORT,
 	WIRE,
+	GROUP,
 }
 
 <*
@@ -146,6 +160,9 @@ alias OnWireDropped = fn void(Ui* ui, usz port, Vec2 plane, Vec2 screen);
 alias OnGraphContext = fn void(Ui* ui, GraphTarget target, sz index, Vec2 plane, Vec2 screen);
 alias OnGraphCommand = fn void(Ui* ui, GraphCommand command);
 alias OnGraphAdd = fn void(Ui* ui, Vec2 plane, Vec2 screen);
+alias OnGraphCollapse = fn void(Ui* ui, usz node);
+alias OnGraphGroupMove = fn void(Ui* ui, usz group, Vec2 delta, bool resize, bool done);
+alias OnGraphGroupSelect = fn void(Ui* ui, usz group, SelectMode mode);
 
 <*
  One look for a node editor. Pass a complete style or none at all: a zero
@@ -218,6 +235,8 @@ enum GraphGesture : char
 	MOVE,
 	WIRE,
 	BOX,
+	GROUP_MOVE,
+	GROUP_RESIZE,
 	CONTEXT, // a right press that has not moved: a context click, or a pan
 }
 
@@ -226,6 +245,7 @@ struct NodeGraph (Widget)
 	GraphNode[] nodes; // borrowed
 	GraphPort[] ports; // borrowed
 	GraphWire[] wires; // borrowed
+	GraphGroup[] groups; // borrowed
 	View2D view;
 	NodeGraphStyle style;
 	Vec2 size; // per axis: 0 = fill
@@ -241,6 +261,9 @@ struct NodeGraph (Widget)
 	OnGraphContext on_context;
 	OnGraphCommand on_command;
 	OnGraphAdd on_add_request;
+	OnGraphCollapse on_collapse;
+	OnGraphGroupMove on_group_move;
+	OnGraphGroupSelect on_group_select;
 	OnViewChange on_view;
 
 	// The graph's own state: the gesture in progress, and where everything
@@ -250,6 +273,7 @@ struct NodeGraph (Widget)
 	sz anchor_port; // the port a dragged wire hangs from
 	sz target_port; // the acceptable port under a dragged wire's end, -1 = none
 	sz pressed_node; // the card a MOVE started on
+	sz pressed_group; // the group a GROUP_MOVE or GROUP_RESIZE started on
 	bool select_on_click; // a press on a selected card: replace the selection only if it does not become a drag
 	SelectMode press_mode;
 	Vec2 pointer; // plane units
@@ -385,6 +409,7 @@ fn void NodeGraph.mount(&self, Element* elem) @dynamic
 	self.anchor_port = -1;
 	self.target_port = -1;
 	self.pressed_node = -1;
+	self.pressed_group = -1;
 	self.port_local.init(mem, 0);
 	self.node_size.init(mem, 0);
 	// The overlay — the wire being dragged, the selection box — is a child of
@@ -467,13 +492,45 @@ fn void NodeGraph.paint(&self, Element* elem, Painter* painter) @dynamic
 	NodeGraphStyle s = self.style.resolved();
 	paint_plane_grid(painter, elem.size, self.view, s.plane.resolved());
 	float z = self.view.scale();
+	float gr = (s.radius + 3.0f) * z;
+	float gh = 26.0f * z;
+	foreach (grp : self.groups)
+	{
+		Vec2 tl = self.view.to_screen(grp.pos);
+		Vec2 br = self.view.to_screen(grp.pos + grp.size);
+		Vec2 gsize = br - tl;
+		if (gsize.x <= 2.0f || gsize.y <= 2.0f) continue;
+		Color base = ((Vec4)grp.color).w > 0 ? grp.color : s.selected;
+		Color fill = { base.x, base.y, base.z, 0.10f };
+		Color head = { base.x, base.y, base.z, 0.22f };
+		Color border = grp.selected ? s.selected : (Color){ base.x, base.y, base.z, 0.55f };
+		painter.rect(tl, gsize, { .color = fill, .border_color = border, .border_width = grp.selected ? 2.0f : 1.5f, .border_radius = { gr, gr, gr, gr } });
+		float band_h = math::min(gh, gsize.y);
+		painter.rect(tl, { gsize.x, band_h }, { .color = head, .border_radius = { gr, gr, 0, 0 } });
+		if (grp.title.len > 0 && gsize.x > 16.0f)
+		{
+			float ts = math::clamp(s.text_size * z, 9.0f, 18.0f);
+			Vec2 tm = elem.ui.text.measure(s.font, "Mg", ts);
+			painter.text_box({ tl.x + 8.0f * z, tl.y + (band_h - tm.y) * 0.5f }, grp.title,
+				{ .font = s.font, .size = ts, .color = s.title }, gsize.x - 16.0f * z, ELLIPSIS);
+		}
+		float grip = 10.0f * z;
+		if (gsize.x > grip * 2.0f && gsize.y > band_h + grip)
+		{
+			Color gc = { base.x, base.y, base.z, 0.55f };
+			painter.line({ br.x - grip, br.y - 3.0f * z }, { br.x - 3.0f * z, br.y - grip }, 1.2f, gc);
+			painter.line({ br.x - grip * 0.55f, br.y - 3.0f * z }, { br.x - 3.0f * z, br.y - grip * 0.55f }, 1.2f, gc);
+		}
+	}
 	float width = s.wire_width * math::clamp(z, 0.6f, 1.5f);
+	Color casing = { 0.03f, 0.03f, 0.04f, 0.55f };
 	foreach (w : self.wires)
 	{
 		if (w.from >= self.ports.len || w.to >= self.ports.len) continue;
 		Vec2 a = self.view.to_screen(self.port_pos(w.from));
 		Vec2 b = self.view.to_screen(self.port_pos(w.to));
 		Color color = self.wire_color(w);
+		paint_wire(painter, a, b, z, width + 2.0f, casing);
 		if (w.selected)
 		{
 			paint_wire(painter, a, b, z, width + 3, s.selected);
@@ -578,6 +635,38 @@ fn sz NodeGraph.wire_at(&self, Vec2 screen)
 }
 
 <*
+ The topmost group whose bottom-right resize handle is under `screen`, or -1.
+*>
+fn sz NodeGraph.group_resize_at(&self, Vec2 screen)
+{
+	foreach_r (i, grp : self.groups)
+	{
+		Vec2 br = self.view.to_screen(grp.pos + grp.size);
+		if (screen.x >= br.x - 14.0f && screen.x <= br.x + 6.0f && screen.y >= br.y - 14.0f && screen.y <= br.y + 6.0f)
+		{
+			return (sz)i;
+		}
+	}
+	return -1;
+}
+
+<*
+ The topmost group whose header band contains `screen`, or -1.
+*>
+fn sz NodeGraph.group_header_at(&self, Vec2 screen)
+{
+	Vec2 p = self.view.to_plane(screen);
+	foreach_r (i, grp : self.groups)
+	{
+		if (p.x >= grp.pos.x && p.x < grp.pos.x + grp.size.x && p.y >= grp.pos.y && p.y < grp.pos.y + 28.0f)
+		{
+			return (sz)i;
+		}
+	}
+	return -1;
+}
+
+<*
  The card element showing a node, or null.
 *>
 fn Element* NodeGraph.card_of(&self, Element* elem, usz node)
@@ -662,6 +751,17 @@ fn bool NodeGraph.press(&self, Element* elem, MouseEvent event, Vec2 screen, Vec
 	sz node = self.node_at(elem, screen);
 	if (node >= 0)
 	{
+		if (self.on_collapse != null)
+		{
+			NodeGraphStyle s = self.style.resolved();
+			Vec2 local = plane - self.nodes[node].pos;
+			if (local.x >= 0.0f && local.x < 20.0f && local.y >= 0.0f && local.y < s.header_height)
+			{
+				self.drag.cancel();
+				self.on_collapse(elem.ui, (usz)node);
+				return true;
+			}
+		}
 		self.gesture = MOVE;
 		self.pressed_node = node;
 		self.last_plane = plane;
@@ -693,6 +793,30 @@ fn bool NodeGraph.press(&self, Element* elem, MouseEvent event, Vec2 screen, Vec
 		if (self.on_wire_select) self.on_wire_select(elem.ui, (usz)wire, mode);
 		elem.request_paint();
 		self.drag.cancel();
+		return true;
+	}
+
+	sz rgroup = self.group_resize_at(screen);
+	if (rgroup >= 0)
+	{
+		self.gesture = GROUP_RESIZE;
+		self.pressed_group = rgroup;
+		self.last_plane = plane;
+		self.moved = { 0, 0 };
+		if (self.on_group_select) self.on_group_select(elem.ui, (usz)rgroup, mode);
+		elem.request_paint();
+		return true;
+	}
+
+	sz hgroup = self.group_header_at(screen);
+	if (hgroup >= 0)
+	{
+		self.gesture = GROUP_MOVE;
+		self.pressed_group = hgroup;
+		self.last_plane = plane;
+		self.moved = { 0, 0 };
+		if (self.on_group_select) self.on_group_select(elem.ui, (usz)hgroup, mode);
+		elem.request_paint();
 		return true;
 	}
 
@@ -742,6 +866,18 @@ fn bool NodeGraph.move(&self, Element* elem, MouseEvent event, Vec2 screen, Vec2
 			self.moved += delta;
 			if (self.on_move) self.on_move(elem.ui, delta, false);
 			elem.request_layout();
+		case GROUP_MOVE:
+		case GROUP_RESIZE:
+			if (!self.drag.dragging()) return true;
+			Vec2 gdelta = plane - self.last_plane;
+			self.last_plane = plane;
+			if (started) gdelta = plane - self.view.to_plane(self.drag.start);
+			self.moved += gdelta;
+			if (self.on_group_move && self.pressed_group >= 0)
+			{
+				self.on_group_move(elem.ui, (usz)self.pressed_group, gdelta, self.gesture == GROUP_RESIZE, false);
+			}
+			elem.request_layout();
 		case WIRE:
 			sz port = self.port_at(elem, screen);
 			sz target = port >= 0 && port != self.anchor_port && self.fits(elem.ui, (usz)self.anchor_port, (usz)port) ? port : -1;
@@ -775,6 +911,7 @@ fn bool NodeGraph.release(&self, Element* elem, MouseEvent event, Vec2 screen, V
 				sz port = self.port_at(elem, screen);
 				sz node = port >= 0 ? -1 : self.node_at(elem, screen);
 				sz wire = port >= 0 || node >= 0 ? -1 : self.wire_at(screen);
+				sz grp = port >= 0 || node >= 0 || wire >= 0 ? -1 : self.group_header_at(screen);
 				switch
 				{
 					case port >= 0:
@@ -786,8 +923,17 @@ fn bool NodeGraph.release(&self, Element* elem, MouseEvent event, Vec2 screen, V
 					case wire >= 0:
 						target = WIRE;
 						index = wire;
+					case grp >= 0:
+						target = GROUP;
+						index = grp;
 				}
 				self.on_context(elem.ui, target, index, plane, event.absolute);
+			}
+		case GROUP_MOVE:
+		case GROUP_RESIZE:
+			if (was == DragState.DRAGGING && self.on_group_move && self.pressed_group >= 0)
+			{
+				self.on_group_move(elem.ui, (usz)self.pressed_group, { 0, 0 }, gesture == GROUP_RESIZE, true);
 			}
 		case MOVE:
 			if (was == DragState.DRAGGING)
@@ -842,6 +988,7 @@ fn bool NodeGraph.release(&self, Element* elem, MouseEvent event, Vec2 screen, V
 			break;
 	}
 	self.pressed_node = -1;
+	self.pressed_group = -1;
 	self.select_on_click = false;
 	self.overlay.request_paint();
 	return true;
@@ -903,10 +1050,17 @@ fn bool NodeGraph.cancel(&self, Element* elem)
 		self.on_move(elem.ui, -self.moved, true);
 		elem.request_layout();
 	}
+	if ((self.gesture == GraphGesture.GROUP_MOVE || self.gesture == GraphGesture.GROUP_RESIZE)
+		&& self.drag.dragging() && self.on_group_move && self.pressed_group >= 0)
+	{
+		self.on_group_move(elem.ui, (usz)self.pressed_group, -self.moved, self.gesture == GraphGesture.GROUP_RESIZE, true);
+		elem.request_layout();
+	}
 	self.drag.cancel();
 	self.gesture = NONE;
 	self.anchor_port = -1;
 	self.target_port = -1;
+	self.pressed_group = -1;
 	elem.set_cursor(Cursor.DEFAULT);
 	self.overlay.request_paint();
 	elem.request_paint();
@@ -940,11 +1094,27 @@ fn Vec2 NodeCard.layout(&self, Element* elem, Constraints constraints) @dynamic
 	NodeGraph* g = self.graph(elem);
 	NodeGraphStyle s = g.style.resolved();
 	float w = g.node_width(self.node, s);
+	bool collapsed = self.node < g.nodes.len && g.nodes[self.node].flags.collapsed;
+	if (collapsed)
+	{
+		if (elem.children.len() > 0)
+		{
+			elem.children[0].set_hidden(true);
+			elem.layout_child(0, cui::tight({ 0, 0 }));
+		}
+		foreach (i, p : g.ports)
+		{
+			if (p.node != self.node || (sz)i >= g.port_local.len()) continue;
+			g.port_local[i] = { p.output ? w : 0, s.header_height * 0.5f };
+		}
+		return { w, s.header_height };
+	}
 
 	float body_y = s.header_height + s.pad * 0.5f;
 	float body_h = 0;
 	if (elem.children.len() > 0)
 	{
+		elem.children[0].set_hidden(false);
 		Vec2 body = elem.layout_child(0, cui::loose({ w - 2 * s.pad, cui::UNBOUNDED }));
 		body_h = body.y;
 	}
@@ -1031,20 +1201,52 @@ fn void NodeCard.paint(&self, Element* elem, Painter* painter) @dynamic
 	Color card = n.flags.muted ? ((Color)s.card).dim(0.7f) : s.card;
 	painter.rect({ 0, 0 }, size, { .color = card, .border_color = border, .border_width = border_w, .border_radius = { r, r, r, r } });
 	Color header = ((Vec4)n.header).w > 0 ? n.header : s.header;
-	painter.rect({ border_w, border_w }, { size.x - 2 * border_w, s.header_height - border_w },
-		{ .color = header, .border_radius = { r - 1, r - 1, 0, 0 } });
-
-	float tag_w = 0;
-	if (n.tag.len > 0)
+	if (n.flags.muted) header = header.dim(0.55f);
+	float hr = r > 1.0f ? r - 1.0f : 0.0f;
+	if (n.flags.collapsed)
 	{
-		Vec2 m = elem.ui.text.measure(s.font, n.tag, s.text_size - 2);
+		painter.rect({ border_w, border_w }, { size.x - 2 * border_w, s.header_height - 2 * border_w },
+			{ .color = header, .border_radius = { hr, hr, hr, hr } });
+	}
+	else
+	{
+		painter.rect({ border_w, border_w }, { size.x - 2 * border_w, s.header_height - border_w },
+			{ .color = header, .border_radius = { hr, hr, 0, 0 } });
+		painter.rect({ border_w, s.header_height }, { size.x - 2 * border_w, 1.0f },
+			{ .color = { 1.0f, 1.0f, 1.0f, 0.07f } });
+	}
+
+	float title_x = s.pad;
+	if (g.on_collapse != null)
+	{
+		float cx = 11.0f;
+		float cy = s.header_height * 0.5f;
+		Color cc = n.flags.muted ? s.dim : s.label;
+		if (n.flags.collapsed)
+		{
+			painter.line({ cx - 2.0f, cy - 3.5f }, { cx + 2.0f, cy }, 1.5f, cc);
+			painter.line({ cx + 2.0f, cy }, { cx - 2.0f, cy + 3.5f }, 1.5f, cc);
+		}
+		else
+		{
+			painter.line({ cx - 3.5f, cy - 2.0f }, { cx, cy + 2.0f }, 1.5f, cc);
+			painter.line({ cx, cy + 2.0f }, { cx + 3.5f, cy - 2.0f }, 1.5f, cc);
+		}
+		title_x += 16.0f;
+	}
+
+	String shown_tag = n.tag.len > 0 ? n.tag : (n.flags.muted ? "muted" : "");
+	float tag_w = 0;
+	if (shown_tag.len > 0)
+	{
+		Vec2 m = elem.ui.text.measure(s.font, shown_tag, s.text_size - 2);
 		tag_w = m.x + s.pad;
-		painter.text({ size.x - s.pad - m.x, (s.header_height - m.y) * 0.5f }, n.tag,
+		painter.text({ size.x - s.pad - m.x, (s.header_height - m.y) * 0.5f }, shown_tag,
 			{ .font = s.font, .size = s.text_size - 2, .color = s.dim });
 	}
 	Vec2 tm = elem.ui.text.measure(s.font, "Mg", s.text_size);
-	painter.text_box({ s.pad, (s.header_height - tm.y) * 0.5f }, n.title,
-		{ .font = s.font, .size = s.text_size, .color = s.title }, size.x - 2 * s.pad - tag_w, ELLIPSIS);
+	painter.text_box({ title_x, (s.header_height - tm.y) * 0.5f }, n.title,
+		{ .font = s.font, .size = s.text_size, .color = n.flags.muted ? s.dim : s.title }, size.x - title_x - s.pad - tag_w, ELLIPSIS);
 
 	if (n.flags.running && n.progress > 0)
 	{
@@ -1058,7 +1260,7 @@ fn void NodeCard.paint(&self, Element* elem, Painter* painter) @dynamic
 		if (p.node != self.node || (sz)i >= g.port_local.len()) continue;
 		Vec2 at = g.port_local[i];
 		paint_port(painter, at, s.port_radius, p);
-		if (p.label.len == 0 || port_row_y(elem, (usz)i) >= 0) continue;
+		if (n.flags.collapsed || p.label.len == 0 || port_row_y(elem, (usz)i) >= 0) continue;
 		Vec2 m = elem.ui.text.measure(s.font, p.label, s.text_size - 1);
 		float x = p.output ? at.x - s.port_radius - 6 - m.x : at.x + s.port_radius + 6;
 		painter.text({ x, at.y - m.y * 0.5f }, p.label,
@@ -1170,11 +1372,12 @@ alias OnViewChange = fn void(Ui* ui, View2D view);
 struct ViewportStyle
 {
 	Color background;
-	Color grid; // minor lines
-	Color grid_major; // every `major_every`-th line
+	Color grid; // minor lines or dots
+	Color grid_major; // every `major_every`-th line or dot
 	float grid_step; // plane units between minor lines; 0 = the whole style defaults
 	int major_every; // 0 = no major lines
 	float min_spacing; // screen px: closer lines than this skip to every other one
+	bool dots; // paint circular dots at intersections instead of full-span lines
 }
 
 const ViewportStyle DEFAULT_VIEWPORT_STYLE = {
@@ -1216,6 +1419,28 @@ fn void paint_plane_grid(Painter* painter, Vec2 size, View2D view, ViewportStyle
 	}
 	Vec2 top_left = view.to_plane({ 0, 0 });
 	Vec2 bottom_right = view.to_plane(size);
+	if (style.dots)
+	{
+		for (int pass = 0; pass < 2; pass++)
+		{
+			bool major_pass = pass == 1;
+			if (major_pass && every <= 1) break;
+			Color col = major_pass ? style.grid_major : style.grid;
+			float rad = major_pass ? 1.5f : 1.0f;
+			for (long ix = (long)math::floor(top_left.x / step); (float)ix * step <= bottom_right.x; ix++)
+			{
+				float x = math::round(view.to_screen({ (float)ix * step, 0 }).x);
+				for (long iy = (long)math::floor(top_left.y / step); (float)iy * step <= bottom_right.y; iy++)
+				{
+					bool major = every > 1 && ix % every == 0 && iy % every == 0;
+					if (major != major_pass && every > 1) continue;
+					float y = math::round(view.to_screen({ 0, (float)iy * step }).y);
+					painter.circle({ x, y }, rad, { .color = col });
+				}
+			}
+		}
+		return;
+	}
 	for (int pass = 0; pass < 2; pass++)
 	{
 		// Minor lines first, so the major ones are drawn over the crossings.
